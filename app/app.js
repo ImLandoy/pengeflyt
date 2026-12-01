@@ -97,9 +97,11 @@ function demoState() {
     quick: [{ id: "q_smatt", label: "Smått", kind: "out", cat: "mat", acc: A.bruk, name: "Daglegvarer" }, { id: "q_kaffe", label: "Kaffe", kind: "out", cat: "ute", acc: A.kred, name: "Kaffe" }],
     entries, conf: {},
   };
-  const qd = n => { const d = addDays(since, n); return d > TODAY ? TODAY : d; };
-  for (const [n, name, cat, acc, amt] of [[2, "Daglegvarer", "mat", A.bruk, 189], [6, "Kaffe", "ute", A.kred, 52], [11, "Daglegvarer", "mat", A.bruk, 74], [16, "Kaffe", "ute", A.kred, 49]])
-    entries.push(e({ kind: "out", name, amount: amt, cat, acc, date: qd(n), freq: "once", mode: "auto", quick: true }));
+  // Nokre småkjøp dei siste dagane (berre dei som fell innanfor denne månaden)
+  for (const [n, name, cat, acc, amt] of [[1, "Daglegvarer", "mat", A.bruk, 189], [3, "Kaffe", "ute", A.kred, 52], [6, "Daglegvarer", "mat", A.bruk, 74], [9, "Kaffe", "ute", A.kred, 49]]) {
+    const d = addDays(TODAY, -n);
+    if (d >= since) entries.push(e({ kind: "out", name, amount: amt, cat, acc, date: d, freq: "once", mode: "auto", quick: true }));
+  }
   const kort = entries.find(x => x.cat === "nedbetaling");
   const d12 = iso(P(since).y, P(since).m, 12);
   if (d12 <= TODAY) s.conf[kort.id + "|" + d12] = { s: "paid", d: d12 };
@@ -535,33 +537,58 @@ function viewOversikt() {
     </div>
   </section>
 
-  <div class="grid">
-    <section class="card span-7">
-      <div class="card-head"><h2>Ventar på deg</h2>${pending.length ? `<span class="count">${pending.length}</span>` : ""}<span class="sub">Stadfest det du faktisk har betalt</span></div>
-      ${pending.length ? `<div class="list">${pending.map(o => occRow(o, { pay: true })).join("")}</div>`
-      : `<div class="empty">${icon("forsikring", "sm live")}Alt er i orden. Ingenting ventar på godkjenning.</div>`}
-    </section>
-    <section class="card span-5">
+  <div class="ov">
+    <div class="ov-col">
+      <section class="card today o1">${todayCard()}</section>
+      <section class="card o3">
       <div class="card-head"><div style="min-width:0"><h2>${periodTitle(per)}</h2><div class="per-sub">${cyc().type === "pay" ? "Lønningsperiode" : "Kalendermånad"} · ${daysLeft === 0 ? "siste dag" : `${daysLeft} ${daysLeft === 1 ? "dag" : "dagar"} att`}${cyc().type === "pay" ? ` · neste løn ${relDate(addDays(me, 1))}` : ""}</div></div>
         <button class="btn sm per-btn" data-a="cycle" aria-label="Endre budsjettperiode">${cyc().type === "pay" ? "Endre" : "Bruk lønningsperiode"}</button></div>
       <div class="per-bar" aria-hidden="true"><i style="width:${Math.min(100, (diffDays(ms, TODAY) + 1) / (diffDays(ms, me) + 1) * 100)}%"></i></div>
       ${sumBoxes(sums)}
       <div class="bars">${cats.map(([id, v]) => { const c = CAT_BY_ID[id] || CAT_BY_ID.anna; return barBtn(id, v, maxC); }).join("") || `<div class="empty">Ingen utgifter denne månaden enno.</div>`}</div>
       ${allCats.length > cats.length ? `<button class="btn ghost sm" data-a="cat-all" style="margin-top:8px">Sjå alle ${allCats.length} kategoriane →</button>` : ""}
-    </section>
-    <section class="card span-7">
-      <div class="card-head"><h2>Kjem dei neste 30 dagane</h2><span class="sub">${soon.length} postar</span></div>
-      ${soon.length ? `<div class="list">${soon.slice(0, 10).map(o => occRow(o)).join("")}</div>${soon.length > 10 ? `<button class="btn ghost" data-a="tab" data-v="kalender">Sjå alle i kalenderen →</button>` : ""}` : `<div class="empty">Ingenting planlagt. Legg til faste postar, så dukkar dei opp her.</div>`}
-    </section>
-    <div class="span-5" style="display:grid;gap:18px;align-content:start;min-width:0">
-    ${budgetMini()}
-    ${quickCard()}
-    <section class="card">
+      </section>
+      <section class="card o5">
+        <div class="card-head"><h2>Kjem dei neste 30 dagane</h2><span class="sub">${soon.length} postar</span></div>
+        ${soon.length ? `<div class="list">${soon.slice(0, 6).map(o => occRow(o)).join("")}</div>${soon.length > 6 ? `<button class="btn ghost sm" data-a="tab" data-v="kalender" style="margin-top:6px">Sjå alle ${soon.length} i kalenderen →</button>` : ""}` : `<div class="empty">Ingenting planlagt. Legg til faste postar, så dukkar dei opp her.</div>`}
+      </section>
+    </div>
+    <div class="ov-col">
+      <section class="card o2">
+      <div class="card-head"><h2>Ventar på deg</h2>${pending.length ? `<span class="count">${pending.length}</span>` : ""}<span class="sub">Stadfest det du faktisk har betalt</span></div>
+      ${pending.length ? `<div class="list">${pending.map(o => occRow(o, { pay: true })).join("")}</div>`
+      : `<div class="empty">${icon("forsikring", "sm live")}Alt er i orden. Ingenting ventar på godkjenning.</div>`}
+      </section>
+      <div class="o4">${budgetMini()}</div>
+      <div class="o6">${quickCard()}</div>
+      <section class="card o7">
       <div class="card-head"><h2>Kontoar</h2><button class="btn ghost sm" data-a="tab" data-v="kontoar" style="margin-left:auto">Alle →</button></div>
       <div class="list">${S.accounts.map(a => `<button class="row" data-a="acc" data-id="${a.id}"><span class="ic sm" style="--cat:${a.color}">${accIcon(a.type)}</span><div><div class="t">${esc(a.name)}</div><div class="s">${ACC_TYPES[a.type]?.name || ""}</div></div><div class="amt num" style="color:${(BAL[a.id] || 0) < 0 ? "var(--bad)" : "inherit"}">${kr(BAL[a.id] || 0)}</div></button>`).join("")}</div>
-    </section>
+      </section>
     </div>
   </div>`;
+}
+/* «I dag» på Oversikt: kva som er brukt, kome inn og ventar i dag */
+function todayCard() {
+  const list = ALL.filter(o => o.status !== "skipped" && (o.done ? o.eff : o.date) === TODAY)
+    .sort((a, b) => (a.done === b.done ? 0 : a.done ? 1 : -1) || b.amt - a.amt);
+  const spent = list.filter(o => o.done && o.e.kind === "out").reduce((t, o) => t + o.amt, 0);
+  const inn = list.filter(o => o.done && o.e.kind === "in").reduce((t, o) => t + o.amt, 0);
+  const waiting = list.filter(o => !o.done && o.e.kind === "out").reduce((t, o) => t + o.amt, 0);
+  const rows = budgetRows(periodFor(TODAY));
+  const perDay = rows.reduce((t, r) => t + Math.max(0, r.perDay), 0);
+  const q0 = S.quick[0];
+  const tile = (lab, v, cls = "") => `<div class="tt ${cls}"><span>${lab}</span><b class="num">${kr(v)}</b></div>`;
+  return `<div class="card-head"><div><h2>I dag</h2><div class="per-sub">${DOW[dow(TODAY)][0].toUpperCase() + DOW[dow(TODAY)].slice(1)} ${fmtDate(TODAY, true)}</div></div>
+      ${q0 ? `<button class="btn sm primary" data-a="quick" data-id="${q0.id}" style="margin-left:auto">+ ${esc(q0.label)}</button>` : ""}</div>
+    <div class="tday">
+      ${tile("Brukt i dag", spent, spent ? "out" : "")}
+      ${inn ? tile("Kome inn i dag", inn, "in") : ""}
+      ${waiting ? tile("Skal betalast i dag", waiting, "wait") : ""}
+      ${rows.length ? `<div class="tt bud"><span>Budsjett per dag</span><b class="num">${kr(perDay)}</b><small>att i ${rows.length === 1 ? "éi ramme" : rows.length + " rammer"}</small></div>` : ""}
+    </div>
+    ${list.length ? `<div class="list">${list.map(o => occRow(o, { date: false, pay: true })).join("")}</div>`
+      : `<div class="empty">Ingenting er registrert i dag. Trykk «${esc(q0 ? q0.label : "Smått")}» når du kjøper noko.</div>`}`;
 }
 function quickCard() {
   const ms = periodFor(TODAY).start;
@@ -1627,7 +1654,7 @@ function authScreen(note) {
     unlock: "Lås opp dataa dine", recover: "Passordet ditt er endra" }[m];
   $("#app").innerHTML = `<div class="auth">
     <div class="auth-card">
-      <div class="auth-top"><div class="logo">${LOGO}<span class="logo-t">Pengeflyt<small>Budsjett &amp; Utgifter</small></span></div>
+      <div class="auth-top"><div class="logo">${LOGO}<span class="logo-t">Pengeflyt<small>Budsjett &amp; Utgifter</small></span></div></div>
       ${m === "loading" ? `<div class="auth-loading"><span class="spin"></span>${title}</div>` : m === "unlock" ? `
       <div class="verify live" style="--cat:#2f43f5">${glyphIcon("g_nokkel", "lg")}</div>
       <h1 class="auth-h">${title}</h1>

@@ -579,3 +579,30 @@ button, .row, .pick, .daycell { -webkit-tap-highlight-color: transparent; }
 .bar-btn { border: 0 !important; padding: 6px !important; margin: -6px; width: calc(100% + 12px); background: none; text-align: left; border-radius: 12px; cursor: pointer; }
 .bar-btn:hover { background: color-mix(in oklab, var(--cat) 8%, transparent); }
 .bar-btn + .bar-btn { border-top: 0 !important; }
+
+/* Innloggingssida på smale skjermar: kortet skal alltid passe innanfor skjermen */
+.auth { grid-template-columns: minmax(0, 1fr); justify-items: center; width: auto; box-sizing: border-box; }
+.auth-card { width: 100%; max-width: 420px; min-width: 0; box-sizing: border-box; }
+.auth-card .input { min-width: 0; font-size: 16px; } /* 16px hindrar at mobilen zoomar inn når du skriv */
+.auth-foot { max-width: 420px; }
+@media (max-width: 420px) { .auth-card { padding: 20px 16px; border-radius: 22px; } .auth-top .logo-t small { display: none; } }
+
+/* ================= Oversikt: to kolonnar, rett rekkjefølgje på mobil */
+.ov { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 18px; align-items: start; }
+.ov-col { display: grid; gap: 18px; min-width: 0; align-content: start; }
+@media (max-width: 880px) {
+  .ov { grid-template-columns: minmax(0, 1fr); }
+  .ov-col { display: contents; }
+  .o1 { order: 1; } .o2 { order: 2; } .o3 { order: 3; } .o4 { order: 4; } .o5 { order: 5; } .o6 { order: 6; } .o7 { order: 7; }
+}
+/* I dag */
+.today .card-head { margin-bottom: 14px; }
+.tday { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.tt { background: var(--bg); border-radius: 14px; padding: 12px 14px; display: grid; gap: 2px; }
+.tt span { font-size: .78rem; color: var(--muted); }
+.tt b { font: 700 1.35rem/1.2 var(--display); letter-spacing: -.02em; }
+.tt small { font-size: .75rem; color: var(--muted); }
+.tt.out b { color: var(--ink); }
+.tt.in b { color: var(--good); }
+.tt.wait { background: var(--warn-soft); } .tt.wait b { color: var(--warn); }
+.tt.bud { background: color-mix(in oklab, var(--accent) 9%, var(--surface)); } .tt.bud b { color: var(--accent); }
