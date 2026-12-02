@@ -136,16 +136,19 @@ function occDates(e, from, to) {
   return out;
 }
 const keyOf = (id, d) => id + "|" + d;
+// Første dato ein post kan ha førekomstar frå. Postar med «backfill» tel heilt frå første dato,
+// også før appen eller kontoen vart teken i bruk. «from» = postar som berre skal telje frå ein viss dato.
+const entryFloor = e => (e.backfill ? e.date : (e.from && e.from > S.since ? e.from : S.since));
 function buildOcc(from, to) {
   const list = [];
-  for (const e of S.entries) for (const date of occDates(e, from, to)) {
+  for (const e of S.entries) { const fl = entryFloor(e), lo = from && from > fl ? from : fl; for (const date of occDates(e, lo, to)) {
     const k = keyOf(e.id, date), c = S.conf[k];
     let status;
     if (c && (c.s === "paid" || c.s === "skipped")) status = c.s;
-    else if (date <= TODAY) status = e.mode === "auto" ? "auto" : "pending";
+    else if (date <= TODAY) status = (e.mode === "auto" || (e.backfill && e.created && date < e.created)) ? "auto" : "pending";
     else status = "planned";
     list.push({ e, date, key: k, c, status, eff: (c && c.s === "paid" && c.d) || date, amt: c && c.a != null ? c.a : e.amount, acc: (c && c.acc) || e.acc, to: (c && c.to) || e.to, done: status === "paid" || status === "auto" });
-  }
+  } }
   return list.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.e.kind === "in" ? -1 : 1);
 }
 function impacts(o) {
@@ -156,7 +159,7 @@ function impacts(o) {
 function balances() {
   const bal = {}, open = {};
   for (const a of S.accounts) { bal[a.id] = a.start; open[a.id] = a.open; }
-  for (const o of ALL) if (o.done && o.eff <= TODAY) for (const [acc, d] of impacts(o)) if (acc in bal && o.eff >= open[acc]) bal[acc] += d;
+  for (const o of ALL) if (o.done && o.eff <= TODAY) for (const [acc, d] of impacts(o)) if (acc in bal && (o.eff >= open[acc] || o.e.backfill || o.status === "paid")) bal[acc] += d;
   return bal;
 }
 function forecast(months) {
@@ -326,8 +329,7 @@ function cyPrev() {
 /* ================= Budsjett */
 // Brukt = trekt eller betalt i perioden fram til i dag. Planlagt = det som står att i perioden.
 function catStats(per) {
-  const from = S.since > per.start ? S.since : per.start;
-  const occ = buildOcc(from, per.end);
+  const occ = buildOcc(per.start, per.end);
   const st = {};
   for (const o of occ) {
     if (o.e.kind !== "out" || o.status === "skipped") continue;
@@ -375,7 +377,7 @@ function viewBudsjett() {
   const tot = rows.reduce((a, r) => ({ limit: a.limit + r.limit, spent: a.spent + r.spent, planned: a.planned + r.planned }), { limit: 0, spent: 0, planned: 0 });
   const free = tot.limit - tot.spent - tot.planned;
   // Går budsjettet opp? Inntekt − sparing − utgifter utan ramme − rammene.
-  const sums = monthSums(occ.length ? buildOcc(S.since > per.start ? S.since : per.start, per.end) : []);
+  const sums = monthSums(occ.length ? buildOcc(per.start, per.end) : []);
   const unbudgeted = Object.entries(st).filter(([id]) => !(S.budgets?.[id] > 0)).reduce((t, [, c]) => t + c.spent + c.planned, 0);
   const balance = sums.inn - sums.spar - unbudgeted - tot.limit;
   const others = Object.entries(st).filter(([id]) => !(S.budgets?.[id] > 0) && CAT_BY_ID[id]).map(([id, c]) => ({ id, cat: CAT_BY_ID[id], total: c.spent + c.planned })).sort((a, b) => b.total - a.total);
@@ -622,7 +624,7 @@ function balancesAt(D) {
     return bal;
   }
   for (const a of S.accounts) bal[a.id] = BAL[a.id] || 0;
-  const occ = D > addMonths(TODAY, 13) ? buildOcc(S.since, D) : ALL;
+  const occ = D > addMonths(TODAY, 13) ? buildOcc(null, D) : ALL;
   for (const o of occ) {
     if (o.status === "skipped") continue;
     let when;
@@ -695,7 +697,7 @@ function viewKalender() {
   const gStart = addDays(first, -dow(first));
   const weeks = Math.ceil((dow(first) + dim(y, m)) / 7);
   const gEnd = addDays(gStart, weeks * 7 - 1);
-  const occ = buildOcc(S.since > gStart ? S.since : gStart, gEnd);
+  const occ = buildOcc(gStart, gEnd);
   const byDay = {}; for (const o of occ) (byDay[o.date] = byDay[o.date] || []).push(o);
   const inMonth = occ.filter(o => o.date >= first && o.date <= last && o.status !== "skipped");
   const sums = monthSums(inMonth);
@@ -861,7 +863,7 @@ function render() {
   window.PF_I18N?.setLang(S.lang);
   applySeason();
   setCustom(S.cats);
-  ALL = buildOcc(S.since, addMonths(TODAY, 13));
+  ALL = buildOcc(null, addMonths(TODAY, 13));
   BAL = balances();
   const v = { oversikt: viewOversikt, budsjett: viewBudsjett, kalender: viewKalender, postar: viewPostar, kontoar: viewKontoar }[UI.view] || viewOversikt;
   $("#app").innerHTML = topbar() + v();
@@ -955,6 +957,7 @@ function showEntry() {
     <div class="field" id="e-until-w"></div>
     <div class="field"><span class="lab">Når datoen kjem</span><div class="modes" id="e-modes"></div></div>
     <div class="preview" id="e-prev" aria-live="polite"></div>
+    ${e ? backfillNote(e) : ""}
     <div class="err" id="e-err" role="alert"></div>
   </div>
   <div class="sheet-foot">${e ? `<button class="btn ghost danger" data-a="e-del">Slett posten</button>${e.freq !== "once" && (!e.until || e.until >= TODAY) ? `<button class="btn ghost" data-a="e-end" title="Stoppar posten frå i dag. Tidlegare trekk blir ståande.">Avslutt</button>` : ""}<span class="grow"></span>` : `<span class="grow"></span>`}<button class="btn" data-a="close">Avbryt</button><button class="btn primary" data-a="e-save">Lagre</button></div>`, "entry");
@@ -1085,7 +1088,7 @@ function qSave(btn) {
   if (!(a > 0)) { $("#q-err").textContent = "Skriv inn ein sum større enn 0."; $("#q-amt").focus(); return; }
   const date = $("#q-date").value || TODAY;
   const cur = qCur(q);
-  const e = { id: uid(), kind: q.kind || "out", name: Ln(cur.name), amount: Math.round(a * 100) / 100, cat: cur.cat, acc: qCurAcc(q), date, freq: "once", until: "", mode: "auto", note: "", quick: true };
+  const e = { id: uid(), kind: q.kind || "out", name: Ln(cur.name), amount: Math.round(a * 100) / 100, cat: cur.cat, acc: qCurAcc(q), date, freq: "once", until: "", mode: "auto", note: "", quick: true, backfill: true, created: TODAY };
   S.entries.push(e);
   const r = btn?.getBoundingClientRect?.();
   closeSheet(); commit(); coins(r);
@@ -1193,7 +1196,7 @@ function cSave() {
 }
 function commitQuiet() {
   if (!WEB) try { localStorage.setItem(LS, JSON.stringify(S)); } catch (_) { }
-  ALL = buildOcc(S.since, addMonths(TODAY, 13));
+  ALL = buildOcc(null, addMonths(TODAY, 13));
   if (ref) { setSave("busy"); clearTimeout(saveT); saveT = setTimeout(flush, 700); }
 }
 function eSugg() {
@@ -1272,7 +1275,12 @@ function eSave() {
   const i = S.entries.findIndex(x => x.id === e.id);
   const isNew = i < 0;
   let msg = isNew ? `«${e.name}» er lagt til` : `«${e.name}» er oppdatert`;
-  if (isNew) S.entries.push(e);
+  if (isNew) {
+    e.created = TODAY;
+    const past = occDates(e, e.date, addDays(TODAY, -1));
+    if (past.length) { askBackfill(e, past); return; }
+    S.entries.push(e);
+  }
   else {
     const old = S.entries[i];
     // Det som alt er trekt eller godkjent, skal ikkje endre seg når posten blir endra.
@@ -1310,9 +1318,34 @@ function eSave() {
   closeSheet(); commit();
   toast(msg);
 }
+// For postar som alt finst: datoar før i dag som ikkje er rekna med i saldoen
+function uncountedPast(e) {
+  if (e.backfill) return [];
+  const open = accById(e.acc)?.open || S.since, floor = entryFloor(e);
+  const counted = d => d >= floor && (d >= open || (e.kind === "move" && d >= (accById(e.to)?.open || open)));
+  return occDates({ ...e, until: e.until }, e.date, addDays(TODAY, -1)).filter(d => !counted(d) && S.conf[keyOf(e.id, d)]?.s !== "paid");
+}
+function backfillNote(e) {
+  const past = uncountedPast(e); if (!past.length) return "";
+  return `<div class="preview" style="background:var(--warn-soft)"><b>${past.length} ${past.length === 1 ? "dato" : "datoar"} før i dag er ikkje rekna med i saldoen</b> (${kr(past.length * e.amount)}).
+    <button class="btn sm" data-a="e-backfill" style="margin-top:8px">Rekn dei med no</button></div>`;
+}
+// Ny post med datoar før i dag: spør om dei skal trekkjast frå saldoen
+function askBackfill(e, past) {
+  const sum = past.length * e.amount, inn = e.kind === "in", mv = e.kind === "move";
+  const verb = inn ? "leggjast til" : mv ? "overførast" : "trekkjast frå saldoen";
+  askBackfill.e = e;
+  openSheet(`${head(past.length === 1 ? "Datoen er før i dag" : "Datoar før i dag")}
+  <div class="sheet-body">
+    <div class="occ-hero live">${icon(e.cat, "lg")}<div><div class="t">${esc(e.name)}</div><div class="s">${FREQ[e.freq].n} · første ${fmtDate(e.date, true)}</div></div></div>
+    <p style="margin:0">«${esc(e.name)}» har <b>${past.length} ${past.length === 1 ? "dato" : "datoar"} før i dag</b>${past.length > 1 ? ` (${fmtDate(past[0], true)} – ${fmtDate(past[past.length - 1], true)})` : ` (${fmtDate(past[0], true)})`}, til saman <b>${kr(sum)}</b>.</p>
+    <p class="hint" style="margin:0">Skal dei ${verb}? Vel «nei» om saldoen du har lagt inn på kontoen allereie tek omsyn til dei.</p>
+  </div>
+  <div class="sheet-foot"><button class="btn" data-a="bf-no">Nei, berre frå i dag</button><span class="grow"></span><button class="btn primary" data-a="bf-yes">Ja, ${inn ? "legg til" : mv ? "overfør" : "trekk"} ${kr(sum)}</button></div>`, "backfill");
+}
 // Førekomstar av ein post som alt er trekte eller godkjende (til og med i dag)
 function doneOcc(entry) {
-  return buildOcc(S.since, TODAY).filter(o => o.e.id === entry.id && o.done);
+  return buildOcc(null, TODAY).filter(o => o.e.id === entry.id && o.done);
 }
 
 /* ---- Éin førekomst (godkjenn, hopp over, endre denne gongen) */
@@ -1476,6 +1509,20 @@ document.addEventListener("click", ev => {
     case "e-kind": D.kind = v; if (CAT_BY_ID[D.cat]?.kind !== v) { D.cat = (suggest(D.name, v)[0] || {}).id || (v === "in" ? "inn_anna" : v === "move" ? "sparing" : "anna"); } eKind(); ePicker(); eSugg(); eAccs(); eModes(); break;
     case "ac-pick": acPick(+t.dataset.i); break;
     case "theme": openTheme(); break;
+    case "e-backfill": {
+      const ent = S.entries.find(x => x.id === D.id); if (!ent) break;
+      ent.backfill = true; ent.created = ent.created && ent.created < TODAY ? ent.created : TODAY; delete ent.from;
+      // datoar som stod og venta, blir rekna som trekte
+      for (const d of occDates(ent, ent.date, addDays(TODAY, -1))) { const k = keyOf(ent.id, d); if (!S.conf[k] && ent.mode !== "auto") S.conf[k] = { s: "paid", d }; }
+      closeSheet(); commit(); toast(`Tidlegare datoar for «${ent.name}» er no rekna med`); break;
+    }
+    case "bf-yes": case "bf-no": {
+      const e = askBackfill.e; askBackfill.e = null; if (!e) break;
+      if (a === "bf-yes") e.backfill = true; else e.from = TODAY;
+      S.entries.push(e); closeSheet(); commit();
+      toast(a === "bf-yes" ? `«${e.name}» er lagt til, og tidlegare datoar er rekna med` : `«${e.name}» er lagt til frå i dag`);
+      break;
+    }
     case "cat-detail": openCatDetail(t.dataset.id); break;
     case "cat-all": openCatAll(); break;
     case "cycle": openCycle(); break;
@@ -1741,7 +1788,7 @@ const keyPut = (uid, k) => keyOp("readwrite", st => st.put(k, uid));
 const keyDel = uid => keyOp("readwrite", st => st.delete(uid));
 // APP_VERSION blir auka når dataformatet endrar seg. Ein eldre versjon (t.d. frå mellomlageret i nettlesaren)
 // får ikkje skrive over data som ein nyare versjon har lagra.
-const APP_VERSION = 3;
+const APP_VERSION = 4;
 let BACKUP = null, READONLY = "";
 function webRef() {
   return { set: async d => {
