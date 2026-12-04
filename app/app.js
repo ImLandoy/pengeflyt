@@ -264,11 +264,12 @@ function amtHtml(kind, a) {
 function accLine(o) { return o.e.kind === "move" ? `${esc(accName(o.acc))} → ${esc(accName(o.e.to))}` : esc(accName(o.acc)); }
 function occRow(o, opt = {}) {
   const pend = o.status === "pending" && opt.pay;
+  const edit = opt.edit && o.status === "planned";
   return `<div class="row click ${o.status === "skipped" ? "is-skipped" : ""} ${pend ? "pending-row" : ""}" role="button" tabindex="0" data-a="occ" data-k="${esc(o.key)}">
     ${icon(o.e.cat, "sm")}
     <div style="min-width:0"><div class="t">${esc(o.e.name)}</div>
-      <div class="s">${opt.date === false ? "" : `<span>${relDate(o.date)}</span><span>·</span>`}<span>${accLine(o)}</span>${statusPill(o)}${o.c && o.c.a != null && o.c.a !== o.e.amount ? `<span>planlagt ${kr(o.e.amount)}</span>` : ""}</div></div>
-    <div class="right">${amtHtml(o.e.kind, o.amt)}${pend ? `<div class="acts"><button class="btn sm" data-a="occ-amt" data-k="${esc(o.key)}">Endre sum</button><button class="btn sm good" data-a="pay" data-k="${esc(o.key)}">${o.e.kind === "in" ? "Motteke" : "Betalt"}</button></div>` : ""}</div>
+      <div class="s">${opt.date === false ? "" : `<span>${relDate(o.date)}</span><span>·</span>`}<span>${accLine(o)}</span>${statusPill(o)}${o.c && o.c.a != null && o.c.a !== o.e.amount ? `<span>${o.status === "paid" ? "planlagt" : "berre denne gongen · vanleg"} ${kr(o.e.amount)}</span>` : ""}</div></div>
+    <div class="right">${amtHtml(o.e.kind, o.amt)}${edit ? `<div class="acts"><button class="btn sm" data-a="occ-amt" data-k="${esc(o.key)}">Endre sum</button></div>` : ""}${pend ? `<div class="acts"><button class="btn sm" data-a="occ-amt" data-k="${esc(o.key)}">Endre sum</button><button class="btn sm good" data-a="pay" data-k="${esc(o.key)}">${o.e.kind === "in" ? "Motteke" : "Betalt"}</button></div>` : ""}</div>
   </div>`;
 }
 const LOGO = `<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="var(--accent)"/><path d="M8 27c5 0 6-11 12-11s6 7 12 4" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><circle cx="32" cy="20" r="3" fill="#fff"/></svg>`;
@@ -552,7 +553,7 @@ function viewOversikt() {
       </section>
       <section class="card o5">
         <div class="card-head"><h2>Kjem dei neste 30 dagane</h2><span class="sub">${soon.length} postar</span></div>
-        ${soon.length ? `<div class="list">${soon.slice(0, 6).map(o => occRow(o)).join("")}</div>${soon.length > 6 ? `<button class="btn ghost sm" data-a="tab" data-v="kalender" style="margin-top:6px">Sjå alle ${soon.length} i kalenderen →</button>` : ""}` : `<div class="empty">Ingenting planlagt. Legg til faste postar, så dukkar dei opp her.</div>`}
+        ${soon.length ? `<div class="list">${soon.slice(0, 6).map(o => occRow(o, { edit: true })).join("")}</div>${soon.length > 6 ? `<button class="btn ghost sm" data-a="tab" data-v="kalender" style="margin-top:6px">Sjå alle ${soon.length} i kalenderen →</button>` : ""}` : `<div class="empty">Ingenting planlagt. Legg til faste postar, så dukkar dei opp her.</div>`}
       </section>
     </div>
     <div class="ov-col">
@@ -713,7 +714,7 @@ function viewKalender() {
     </button>`;
   }
   const listDays = UI.calDay ? [UI.calDay] : Object.keys(byDay).filter(d => d >= first && d <= last).sort();
-  const groups = listDays.map(d => `<div class="daygroup"><h3>${DOW[dow(d)]} ${fmtDate(d)}${d === TODAY ? " · i dag" : ""}</h3><div class="list">${(byDay[d] || []).map(o => occRow(o, { date: false, pay: true })).join("") || `<div class="empty">Ingen postar denne dagen.</div>`}</div>
+  const groups = listDays.map(d => `<div class="daygroup"><h3>${DOW[dow(d)]} ${fmtDate(d)}${d === TODAY ? " · i dag" : ""}</h3><div class="list">${(byDay[d] || []).map(o => occRow(o, { date: false, pay: true, edit: true })).join("") || `<div class="empty">Ingen postar denne dagen.</div>`}</div>
     ${UI.calDay ? `<button class="btn ghost sm" data-a="new-entry" data-date="${d}">+ Legg til på denne dagen</button>` : ""}</div>`).join("");
   return `<div class="grid">
     <div class="span-7" style="display:grid;gap:18px;align-content:start;min-width:0">
@@ -1365,14 +1366,15 @@ function openOcc(k, opt = {}) {
   }[o.status];
   const accField = e.kind === "move" ? "" : `<div class="field"><label for="o-acc">${inn ? "Til konto" : "Frå konto"}</label><select class="input" id="o-acc">${accOptions(o.acc)}</select></div>`;
   const canPay = o.status === "pending" || (o.status === "planned" && e.mode === "manual");
+  const future = o.status === "planned"; // trekk som ikkje har kome enno: summen kan endrast for berre dette trekket
   openSheet(`${head(fmtDate(o.date, true))}
   <div class="sheet-body">
     <div class="occ-hero live">${icon(e.cat, "lg")}<div><div class="t">${esc(e.name)}</div><div class="s">${FREQ[e.freq].n} · ${accLine(o)}</div><div style="margin-top:6px">${statusPill(o)}</div></div></div>
     <div class="preview">${info}</div>
-    <div class="field"><label for="o-amt">${canPay || o.status === "paid" ? (inn ? "Kor mykje kom inn?" : e.kind === "move" ? "Kor mykje vart overført?" : "Kor mykje betalte du?") : "Beløp denne gongen"}</label>
+    <div class="field"><label for="o-amt">${future ? `Sum for ${inn ? "denne innbetalinga" : "dette trekket"} (${fmtDate(o.date)})` : canPay || o.status === "paid" ? (inn ? "Kor mykje kom inn?" : e.kind === "move" ? "Kor mykje vart overført?" : "Kor mykje betalte du?") : "Beløp denne gongen"}</label>
       <div class="amount-in"><input id="o-amt" inputmode="decimal" autocomplete="off" value="${o.amt}" ${opt.focusAmt ? "autofocus" : ""}><span>kr</span></div>
       <div class="diff" id="o-diff" aria-live="polite"></div>
-      <div class="hint">${inn ? "Fekk du overtid, bonus eller trekk? Skriv inn summen som faktisk kom inn." : e.kind === "move" ? "Overførte du meir eller mindre enn planlagt? Skriv inn det faktiske beløpet." : "Var rekninga høgare eller lågare enn vanleg? Skriv inn det du faktisk betalte."} Det endrar berre denne gongen.</div></div>
+      <div class="hint">${future ? `Veit du alt summen? Skriv han inn her. Berre trekket ${fmtDate(o.date)} blir endra – dei neste står framleis på ${kr(e.amount)}.` : inn ? "Fekk du overtid, bonus eller trekk? Skriv inn summen som faktisk kom inn." : e.kind === "move" ? "Overførte du meir eller mindre enn planlagt? Skriv inn det faktiske beløpet." : "Var rekninga høgare eller lågare enn vanleg? Skriv inn det du faktisk betalte."}${future ? "" : " Det endrar berre denne gongen."}</div></div>
     <div class="two"><div class="field"><label for="o-date">${o.status === "paid" || canPay ? "Faktisk dato" : "Dato"}</label><input type="date" class="input" id="o-date" value="${o.status === "paid" ? o.eff : o.date > TODAY && canPay ? TODAY : o.date}" ${o.status === "paid" || canPay ? "" : "disabled"}></div>
     ${accField}</div>
     <div class="err" id="o-err" role="alert"></div>
@@ -1381,7 +1383,8 @@ function openOcc(k, opt = {}) {
   <div class="sheet-foot">
     ${o.c ? `<button class="btn ghost grow" data-a="o-reset">Angre</button>` : `<span class="grow"></span>`}
     ${o.status !== "skipped" && !o.done ? `<button class="btn" data-a="o-skip">Hopp over</button>` : ""}
-    ${canPay ? `<button class="btn good" data-a="o-pay">${verb}</button>` : `<button class="btn primary" data-a="o-save">Lagre</button>`}
+    ${future ? `${canPay ? `<button class="btn" data-a="o-pay">${verb}</button>` : ""}<button class="btn primary" data-a="o-save">Lagre sum</button>`
+      : canPay ? `<button class="btn good" data-a="o-pay">${verb}</button>` : `<button class="btn primary" data-a="o-save">Lagre</button>`}
   </div>`, "occ");
   oDiff();
   if (opt.focusAmt) setTimeout(() => $("#o-amt")?.select(), 60);
@@ -1416,7 +1419,8 @@ function oSave() {
   const prev = S.conf[O.key];
   if (O.status === "paid") S.conf[O.key] = clean({ s: "paid", d: $("#o-date").value || prev.d, a: c.a, acc: c.acc });
   else { const n = clean({ s: "plan", ...c }); if (n.a == null && n.acc == null) delete S.conf[O.key]; else S.conf[O.key] = n; }
-  closeSheet(); commit(); toast("Endringa er lagra");
+  const msg = O.status === "planned" && c.a != null ? `${kr(c.a)} gjeld berre for ${fmtDate(O.date).replace(/\.$/, "")}. Dei neste står framleis på ${kr(O.e.amount)}.` : "Endringa er lagra";
+  closeSheet(); commit(); toast(msg);
 }
 function clean(o) { for (const k in o) if (o[k] === undefined) delete o[k]; return o; }
 
