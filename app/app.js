@@ -499,7 +499,7 @@ function sumBoxes(r, opt = {}) {
 
 /* ================= Visingar */
 function topbar() {
-  const tabs = [["oversikt", "Oversikt"], ["budsjett", "Budsjett"], ["kalender", "Kalender"], ["postar", "Faste postar"], ["kontoar", "Kontoar"]].filter(([k]) => SHOW_BUDGET || k !== "budsjett");
+  const tabs = [["oversikt", "Oversikt"], ["budsjett", "Budsjett"], ["kalender", "Kalender"], ["statistikk", "Statistikk"], ["postar", "Faste postar"], ["kontoar", "Kontoar"]].filter(([k]) => SHOW_BUDGET || k !== "budsjett");
   return `<header class="topbar">
     <div class="logo">${LOGO}<span class="logo-t">Pengeflyt<small>Budsjett &amp; Utgifter</small></span></div>
     <div class="save-state" id="save"></div>
@@ -776,6 +776,104 @@ function viewPostar() {
   </div>`;
 }
 
+/* ================= Statistikk */
+// Kva som har gått inn og ut kvar månad, og kva pengane går til.
+const monthKey = d => d.slice(0, 7);
+const monthName = (k, short) => { const [y, m] = k.split("-").map(Number); return (short ? MON_S : MONTHS)[m - 1] + (short ? "" : y !== P(TODAY).y ? " " + y : ""); };
+function statData(n) {
+  const cur = monthKey(TODAY), [cy, cm] = cur.split("-").map(Number);
+  // Start n-1 månader tilbake, men ikkje før appen vart teken i bruk. Manglar det månader, fyller vi på med dei som kjem.
+  const sm = monthKey(S.since || TODAY);
+  let start = new Date(cy, cm - n, 1);
+  const sd = new Date(Number(sm.slice(0, 4)), Number(sm.slice(5)) - 1, 1);
+  if (sd > start) start = sd;
+  const months = [];
+  for (let i = 0; i < n; i++) { const d = new Date(start.getFullYear(), start.getMonth() + i, 1); months.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`); }
+  const M = Object.fromEntries(months.map(k => [k, { k, inn: 0, ut: 0, innP: 0, utP: 0, spart: 0, cats: {}, list: [], catsP: {}, listP: [] }]));
+  const savingAcc = new Set(S.accounts.filter(a => a.type === "saving").map(a => a.id));
+  for (const o of ALL) {
+    if (o.status === "skipped") continue;
+    const m = M[monthKey(o.eff)]; if (!m) continue;
+    const real = o.done && o.eff <= TODAY;
+    if (o.e.kind === "in") { if (real) m.inn += o.amt; else m.innP += o.amt; }
+    else if (o.e.kind === "out") {
+      if (real) { m.ut += o.amt; m.cats[o.e.cat] = (m.cats[o.e.cat] || 0) + o.amt; m.list.push(o); } else { m.utP += o.amt; m.catsP[o.e.cat] = (m.catsP[o.e.cat] || 0) + o.amt; m.listP.push(o); }
+    } else if (real && savingAcc.has(o.to || o.e.to) && !savingAcc.has(o.acc)) m.spart += o.amt;
+  }
+  return months.map(k => M[k]);
+}
+function statBars(rows) {
+  const max = Math.max(1, ...rows.map(r => Math.max(r.inn + r.innP, r.ut + r.utP)));
+  const h = v => `${Math.max(0, v / max * 100)}%`;
+  return `<div class="stbars" role="group" aria-label="Inn og ut per månad">${rows.map(r => {
+    const sel = UI.stMonth === r.k;
+    const tip = `${monthName(r.k)}: inn ${kr(r.inn)}${r.innP ? ` (+ ${kr(r.innP)} planlagt)` : ""}, ut ${kr(r.ut)}${r.utP ? ` (+ ${kr(r.utP)} planlagt)` : ""}`;
+    return `<button class="stcol${sel ? " sel" : ""}" data-a="st-month" data-v="${r.k}" aria-pressed="${sel}" aria-label="${esc(tip)}" title="${esc(tip)}">
+      <span class="stpair">
+        <span class="stbar in" style="height:${h(r.inn + r.innP)}"><i style="height:${r.inn + r.innP ? r.innP / (r.inn + r.innP) * 100 : 0}%"></i></span>
+        <span class="stbar out" style="height:${h(r.ut + r.utP)}"><i style="height:${r.ut + r.utP ? r.utP / (r.ut + r.utP) * 100 : 0}%"></i></span>
+      </span><span class="stm">${monthName(r.k, true)}</span></button>`;
+  }).join("")}</div>`;
+}
+function statDonut(cats, total) {
+  if (!total) return `<div class="empty">Ingen utgifter i denne perioden enno.</div>`;
+  let list = Object.entries(cats).map(([id, v]) => ({ id, v, c: CAT_BY_ID[id] || CAT_BY_ID.anna })).sort((a, b) => b.v - a.v);
+  if (list.length > 7) { const rest = list.slice(6); list = list.slice(0, 6); list.push({ id: "_rest", v: rest.reduce((t, x) => t + x.v, 0), c: { name: `Anna (${rest.length} kategoriar)`, color: "#9aa1b5" }, n: rest.length }); }
+  const R = 42, C = 2 * Math.PI * R, gap = list.length > 1 ? 1.2 : 0;
+  let off = 0;
+  const segs = list.map(x => {
+    const len = x.v / total * C, d = Math.max(0.01, len - gap);
+    const s = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="${x.c.color}" stroke-width="16" stroke-dasharray="${d} ${C - d}" stroke-dashoffset="${-off}" transform="rotate(-90 60 60)"><title>${esc(x.c.name)}: ${Math.round(x.v / total * 100)} % · ${kr(x.v)}</title></circle>`;
+    off += len; return s;
+  }).join("");
+  const pct = v => { const p = v / total * 100; return p < 1 ? "<1 %" : Math.round(p) + " %"; };
+  return `<div class="stdonut">
+    <svg viewBox="0 0 120 120" role="img" aria-label="Fordeling av utgifter">${segs}
+      <text x="60" y="56" text-anchor="middle" class="dl">Totalt ut</text><text x="60" y="72" text-anchor="middle" class="dv">${kr(total)}</text></svg>
+    <div class="stleg">${list.map(x => `<div class="lr">${x.id === "_rest" ? `<span class="sw" style="background:${x.c.color}"></span>` : icon(x.c, "sm")}<span class="ln">${esc(x.c.name)}</span><b class="num">${pct(x.v)}</b><span class="num lv">${kr(x.v)}</span></div>`).join("")}</div>
+  </div>`;
+}
+function viewStatistikk() {
+  const n = UI.stRange || 6;
+  const rows = statData(n);
+  if (UI.stMonth && !rows.some(r => r.k === UI.stMonth)) UI.stMonth = null;
+  const pick = UI.stMonth ? rows.filter(r => r.k === UI.stMonth) : rows;
+  let cats = {}, ut = 0, inn = 0, spart = 0, utP = 0, innP = 0, list = [];
+  for (const r of pick) { ut += r.ut; inn += r.inn; utP += r.utP; innP += r.innP; spart += r.spart; list.push(...r.list); for (const [k, v] of Object.entries(r.cats)) cats[k] = (cats[k] || 0) + v; }
+  // Ein månad som ikkje har starta: vis det som er planlagt i staden
+  const planned = !ut && utP > 0;
+  const dCats = planned ? {} : cats, dList = planned ? [] : list;
+  if (planned) for (const r of pick) { dList.push(...r.listP); for (const [k, v] of Object.entries(r.catsP)) dCats[k] = (dCats[k] || 0) + v; }
+  // Snitt: berre heile månader som er ferdige (ikkje inneverande)
+  const full = rows.filter(r => r.k < monthKey(TODAY) && (r.inn || r.ut));
+  const avg = f => full.length ? full.reduce((t, r) => t + f(r), 0) / full.length : 0;
+  const label = UI.stMonth ? monthName(UI.stMonth) : `${monthName(rows[0].k, true)} – ${monthName(rows[rows.length - 1].k, true)}`;
+  const top = dList.slice().sort((a, b) => b.amt - a.amt).slice(0, 5);
+  const quick = list.filter(o => o.e.quick), quickSum = quick.reduce((t, o) => t + o.amt, 0);
+  const tile = (l, v, cls = "", sub = "") => `<div class="sttile ${cls}"><span>${l}</span><b class="num">${kr(v)}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+  return `<section class="card">
+      <div class="card-head"><h2>Inn og ut per månad</h2>
+        <div class="seg-light st-seg" role="group" aria-label="Periode" style="margin-left:auto">${[6, 12].map(m => `<button data-a="st-range" data-v="${m}" aria-pressed="${n === m}">${m} mnd</button>`).join("")}</div></div>
+      <div class="stlegend"><span><i class="sw in"></i>Inn</span><span><i class="sw out"></i>Ut</span><span><i class="sw plan"></i>Planlagt, ikkje trekt enno</span></div>
+      ${statBars(rows)}
+      <p class="hint" style="margin:8px 0 0">Trykk på ein månad for å sjå han åleine. ${UI.stMonth ? `<button class="btn ghost sm" data-a="st-month" data-v="">Vis alle månadene</button>` : ""}</p>
+      <div class="sttiles">
+        ${tile(`Inn · ${label}`, inn, "in", innP ? `+ ${kr(innP)} som ikkje har kome enno` : "")}${tile(`Ut · ${label}`, ut, "out", utP ? `+ ${kr(utP)} som ikkje er trekt enno` : "")}${tile("Til overs så langt", inn - ut, inn - ut < 0 ? "out" : "in", innP || utP ? `${kr(inn + innP - ut - utP)} når alt planlagt er med` : "")}${spart ? tile("Sett av til sparing", spart, "", "overført til sparekonto") : ""}
+      </div>
+      ${full.length >= 2 && !UI.stMonth ? `<p class="hint" style="margin:10px 0 0">Snitt per heile månad: inn <b>${kr(avg(r => r.inn))}</b>, ut <b>${kr(avg(r => r.ut))}</b>.</p>` : ""}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Kva pengane går til</h2><span class="sub">${esc(label[0].toUpperCase() + label.slice(1))}</span></div>
+      <p class="hint" style="margin:-6px 0 10px">${planned ? "Ingenting er trekt enno, så dette er det som er planlagt." : "Berre det som faktisk er trekt eller betalt."}</p>
+      ${statDonut(dCats, planned ? utP : ut)}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Største utgifter</h2><span class="sub">${esc(label)}</span></div>
+      ${top.length ? `<div class="list">${top.map(o => occRow(o)).join("")}</div>` : `<div class="empty">Ingen utgifter enno.</div>`}
+      ${quick.length ? `<p class="hint" style="margin:10px 0 0">Småkjøp: <b>${quick.length}</b> kjøp for til saman <b>${kr(quickSum)}</b>.</p>` : ""}
+    </section>`;
+}
+
 function viewKontoar() {
   return `<div class="accounts">${S.accounts.map(a => {
     const nx = ALL.find(o => o.date > TODAY && o.status !== "skipped" && (o.acc === a.id || o.e.to === a.id));
@@ -877,7 +975,7 @@ function render() {
   ALL = buildOcc(null, addMonths(TODAY, 13));
   BAL = balances();
   if (!SHOW_BUDGET && UI.view === "budsjett") UI.view = "oversikt";
-  const v = { oversikt: viewOversikt, budsjett: viewBudsjett, kalender: viewKalender, postar: viewPostar, kontoar: viewKontoar }[UI.view] || viewOversikt;
+  const v = { oversikt: viewOversikt, budsjett: viewBudsjett, kalender: viewKalender, statistikk: viewStatistikk, postar: viewPostar, kontoar: viewKontoar }[UI.view] || viewOversikt;
   $("#app").innerHTML = topbar() + v();
   setSave(saveState);
   const q0 = S.quick[0]; const fq = $("#fab-quick");
@@ -1502,6 +1600,8 @@ document.addEventListener("click", ev => {
   // Klikk utanfor vindauget lukkar det ikkje: brukaren må velje Lagre eller Avbryt. Vindauget ristar litt som teikn.
   if (a === "overlay") { if (ev.target === t) { const sh = t.querySelector(".sheet"); if (sh) { sh.classList.remove("nudge"); void sh.offsetWidth; sh.classList.add("nudge"); } } return; }
   switch (a) {
+    case "st-range": UI.stRange = Number(v); UI.stMonth = null; render(); break;
+    case "st-month": UI.stMonth = v && UI.stMonth !== v ? v : null; render(); break;
     case "tab": UI.view = v; UI.calDay = null; closeSheet(); render(); scrollTo({ top: 0 }); break;
     case "close": if (sheetKind === "cat" && cBack()) break; closeSheet(); break;
     case "range": UI.months = +v; render(); break;
