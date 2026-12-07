@@ -215,6 +215,12 @@ async function flush(retried) {
   try { await ref.set({ v: 1, state: JSON.parse(JSON.stringify(S)) }); saveErr = ""; dirty = false; setSave("ok"); }
   catch (e) {
     if (e && e.code === "unavailable" && !retried) { writing = false; setTimeout(() => flush(true), 800 + Math.random() * 800); return; }
+    if (e && e.conflict) {
+      // Ei anna eining har lagra noko nyare. Hent det, i staden for å skrive over.
+      writing = false; again = false; closeSheet(); useRemote(e.conflict);
+      toast("Dataa var endra på ei anna eining. Eg har henta dei nyaste – gjer den siste endringa di på nytt.");
+      return;
+    }
     const c = e && e.code ? String(e.code).replace(/^firestore\//, "") : "";
     saveErr = c === "permission-denied" ? "Databasen nekta lagring. Logg ut og inn igjen, og sjekk at e-postadressa er stadfesta."
       : c === "unavailable" ? "Fekk ikkje kontakt med serveren. Sjekk internett."
@@ -351,7 +357,10 @@ function budgetRows(per) {
       state: pct > 1 ? "over" : pct >= .85 ? "near" : "ok" };
   }).sort((a, b) => b.pct - a.pct);
 }
+// Budsjett-fana er skjult inntil vidare. Alt (rammer og kode) er teke vare på – set til true for å få ho tilbake.
+const SHOW_BUDGET = false;
 function budgetLeftText(catId) {
+  if (!SHOW_BUDGET) return "";
   const lim = S.budgets?.[catId]; if (!(lim > 0)) return "";
   const r = budgetRows(periodFor(TODAY)).find(x => x.id === catId); if (!r) return "";
   return r.free >= 0 ? `${kr(r.free)} att på ${r.cat.name.toLowerCase()}` : `${kr(-r.free)} over budsjettet for ${r.cat.name.toLowerCase()}`;
@@ -365,6 +374,7 @@ function bStatus(r) {
   return r.free >= 0 ? `<span class="pill ${r.state === "near" ? "pending" : "paid"}">${kr(r.free)} ledig</span>` : `<span class="pill over">${kr(-r.free)} over</span>`;
 }
 function budgetMini() {
+  if (!SHOW_BUDGET) return "";
   const rows = budgetRows(periodFor(TODAY));
   if (!rows.length) return `<section class="card"><div class="card-head"><h2>Budsjett</h2></div><div class="empty">Set ei ramme for mat, kafé eller andre kategoriar, så ser du kor mykje du har att fram til løn.</div><button class="btn sm primary" data-a="tab" data-v="budsjett">Set opp budsjett</button></section>`;
   return `<section class="card"><div class="card-head"><h2>Budsjett</h2><button class="btn ghost sm" data-a="tab" data-v="budsjett" style="margin-left:auto">Alle →</button></div>
@@ -489,7 +499,7 @@ function sumBoxes(r, opt = {}) {
 
 /* ================= Visingar */
 function topbar() {
-  const tabs = [["oversikt", "Oversikt"], ["budsjett", "Budsjett"], ["kalender", "Kalender"], ["postar", "Faste postar"], ["kontoar", "Kontoar"]];
+  const tabs = [["oversikt", "Oversikt"], ["budsjett", "Budsjett"], ["kalender", "Kalender"], ["postar", "Faste postar"], ["kontoar", "Kontoar"]].filter(([k]) => SHOW_BUDGET || k !== "budsjett");
   return `<header class="topbar">
     <div class="logo">${LOGO}<span class="logo-t">Pengeflyt<small>Budsjett &amp; Utgifter</small></span></div>
     <div class="save-state" id="save"></div>
@@ -578,7 +588,7 @@ function todayCard() {
   const spent = list.filter(o => o.done && o.e.kind === "out").reduce((t, o) => t + o.amt, 0);
   const inn = list.filter(o => o.done && o.e.kind === "in").reduce((t, o) => t + o.amt, 0);
   const waiting = list.filter(o => !o.done && o.e.kind === "out").reduce((t, o) => t + o.amt, 0);
-  const rows = budgetRows(periodFor(TODAY));
+  const rows = SHOW_BUDGET ? budgetRows(periodFor(TODAY)) : [];
   const perDay = rows.reduce((t, r) => t + Math.max(0, r.perDay), 0);
   const q0 = S.quick[0];
   const tile = (lab, v, cls = "") => `<div class="tt ${cls}"><span>${lab}</span><b class="num">${kr(v)}</b></div>`;
@@ -866,6 +876,7 @@ function render() {
   setCustom(S.cats);
   ALL = buildOcc(null, addMonths(TODAY, 13));
   BAL = balances();
+  if (!SHOW_BUDGET && UI.view === "budsjett") UI.view = "oversikt";
   const v = { oversikt: viewOversikt, budsjett: viewBudsjett, kalender: viewKalender, postar: viewPostar, kontoar: viewKontoar }[UI.view] || viewOversikt;
   $("#app").innerHTML = topbar() + v();
   setSave(saveState);
@@ -936,7 +947,7 @@ let D = null;
 function openEntry(id, preset = {}) {
   if (!S.accounts.length) { openAccount(null); toast("Legg til ein konto først, så kan du leggje inn postar."); return; }
   const e = id ? S.entries.find(x => x.id === id) : null;
-  D = e ? { ...e, catTouched: true } : { id: null, kind: "out", name: "", amount: "", cat: "anna", acc: S.accounts[0].id, to: (S.accounts[1] || S.accounts[0]).id, date: TODAY, freq: "m1", until: "", mode: "auto", catTouched: false, ...preset };
+  D = e ? { ...e, catTouched: true } : { id: null, kind: "out", name: "", amount: "", cat: "anna", acc: S.accounts[0].id, to: (S.accounts[1] || S.accounts[0]).id, date: TODAY, freq: "once", until: "", mode: "auto", catTouched: false, ...preset };
   if (preset.kind === "in" && !e) D.cat = "inn_anna";
   if (preset.kind === "move" && !e) D.cat = "sparing";
   D.endMode = D.until ? "date" : "never"; D.count = D.count || 12;
@@ -1793,15 +1804,44 @@ const keyDel = uid => keyOp("readwrite", st => st.delete(uid));
 // APP_VERSION blir auka når dataformatet endrar seg. Ein eldre versjon (t.d. frå mellomlageret i nettlesaren)
 // får ikkje skrive over data som ein nyare versjon har lagra.
 const APP_VERSION = 4;
-let BACKUP = null, READONLY = "";
+let BACKUP = null, READONLY = "", BASE = 0, BASESTR = "";
+// Firestore tek ikkje vare på rekkjefølgja på felta, så vi samanliknar med sorterte nøklar
+const stableStr = v => JSON.stringify(v, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, key) => (o[key] = x[key], o), {}) : x); // BASE: når dataa vi har opne, sist vart lagra i skya
 function webRef() {
   return { set: async d => {
     if (READONLY) { const e = new Error(READONLY); e.readOnly = true; throw e; }
-    const doc = { v: 1, av: APP_VERSION, state: d.state, updated: Date.now() };
+    // Har ei anna eining (eller ein annan fane) lagra noko nyare? Då skal vi ikkje skrive over det.
+    const cur = await window.PF_STORE.load();
+    if (cur && cur.state && (cur.updated || 0) > BASE) {
+      // Berre reservekopien er endra (t.d. ved innlogging på ei anna eining)? Då er det ingen ekte konflikt.
+      if (BASESTR && stableStr(cur.state) === BASESTR) BACKUP = cur.backup || BACKUP;
+      else { const e = new Error("conflict"); e.conflict = cur; throw e; }
+    }
+    const doc = { v: 1, av: APP_VERSION, state: d.state, updated: Math.max(Date.now(), BASE + 1) };
     if (BACKUP) doc.backup = BACKUP;
-    return window.PF_STORE.save(doc, false);
+    await window.PF_STORE.save(doc, false);
+    BASE = doc.updated; BASESTR = stableStr(doc.state);
   } };
 }
+// Hentar dei nyaste dataa frå skya utan å byte side i appen
+function useRemote(data) {
+  const st = migrate(JSON.parse(stableStr(data.state))); if (!st) return false;
+  S = st; BASE = data.updated || 0; BASESTR = stableStr(data.state); BACKUP = makeBackup(data); dirty = false;
+  render(); setSave("ok"); return true;
+}
+let syncing = false;
+async function syncFromCloud() {
+  if (!WEB || !ref || !S || dirty || writing || syncing || READONLY || sheetKind || $("#sheet").innerHTML) return;
+  syncing = true;
+  try {
+    const data = await window.PF_STORE.load();
+    if (data && data.state && (data.updated || 0) > BASE && stableStr(data.state) !== BASESTR && !dirty && !sheetKind && useRemote(data)) toast("Oppdatert med endringar frå ei anna eining");
+  } catch (_) { }
+  syncing = false;
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncFromCloud(); });
+window.addEventListener("focus", syncFromCloud);
+setInterval(() => { if (document.visibilityState === "visible") syncFromCloud(); }, 60000);
 // Ein kopi av dataa slik dei var ved første innlogging kvar dag, så ein feil kan rettast opp
 function makeBackup(data) {
   const prev = data && data.backup;
@@ -1842,8 +1882,8 @@ async function webLoad() {
       await decryptToPlain(uid, state);
     } else if (data && data.state) {
       READONLY = data.av && data.av > APP_VERSION ? "Ein nyare versjon av Pengeflyt har lagra dataa dine. Last sida på nytt for å få den nye versjonen." : "";
-      BACKUP = makeBackup(data);
-      const st = migrate(JSON.parse(JSON.stringify(data.state)));
+      BACKUP = makeBackup(data); BASE = data.updated || 0; BASESTR = stableStr(data.state);
+      const st = migrate(JSON.parse(stableStr(data.state)));
       if (!st) { authMode = "login"; authScreen({ err: "Dataa på kontoen din ser ikkje ut som venta. Ingenting er endra. Kontakt pengeflytstudio@gmail.com." }); return; }
       openState(data.state);
       if (READONLY) { setSave("err"); saveErr = READONLY; saveAlert(); }
@@ -1853,7 +1893,7 @@ async function webLoad() {
       authMode = "login"; authScreen({ err: "Dataa på kontoen din har eit format denne versjonen ikkje kjenner. Ingenting er endra. Last sida på nytt, eller kontakt pengeflytstudio@gmail.com." });
     } else {
       // Heilt ny konto: eksempeldata blir først lagra når brukaren endrar noko
-      BACKUP = null; READONLY = "";
+      BACKUP = null; READONLY = ""; BASE = 0; BASESTR = "";
       openState(Object.assign(demoState(), { lang: authLang }));
     }
   } catch (e) {
