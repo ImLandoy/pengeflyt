@@ -274,7 +274,7 @@ function occRow(o, opt = {}) {
   return `<div class="row click ${o.status === "skipped" ? "is-skipped" : ""} ${pend ? "pending-row" : ""}" role="button" tabindex="0" data-a="occ" data-k="${esc(o.key)}">
     ${icon(o.e.cat, "sm")}
     <div style="min-width:0"><div class="t">${esc(o.e.name)}</div>
-      <div class="s">${opt.date === false ? "" : `<span>${relDate(o.date)}</span><span>·</span>`}<span>${accLine(o)}</span>${statusPill(o)}${o.c && o.c.a != null && o.c.a !== o.e.amount ? `<span>${o.status === "paid" ? "planlagt" : "berre denne gongen · vanleg"} ${kr(o.e.amount)}</span>` : ""}</div></div>
+      <div class="s">${opt.date === false ? "" : `<span>${opt.abs ? fmtDate(o.eff) : relDate(o.date)}</span><span>·</span>`}<span>${accLine(o)}</span>${statusPill(o)}${o.c && o.c.a != null && o.c.a !== o.e.amount ? `<span>${o.status === "paid" ? "planlagt" : "berre denne gongen · vanleg"} ${kr(o.e.amount)}</span>` : ""}</div></div>
     <div class="right">${amtHtml(o.e.kind, o.amt)}${edit ? `<div class="acts"><button class="btn sm" data-a="occ-amt" data-k="${esc(o.key)}">Endre sum</button></div>` : ""}${pend ? `<div class="acts"><button class="btn sm" data-a="occ-amt" data-k="${esc(o.key)}">Endre sum</button><button class="btn sm good" data-a="pay" data-k="${esc(o.key)}">${o.e.kind === "in" ? "Motteke" : "Betalt"}</button></div>` : ""}</div>
   </div>`;
 }
@@ -818,20 +818,40 @@ function statBars(rows) {
 function statDonut(cats, total) {
   if (!total) return `<div class="empty">Ingen utgifter i denne perioden enno.</div>`;
   let list = Object.entries(cats).map(([id, v]) => ({ id, v, c: CAT_BY_ID[id] || CAT_BY_ID.anna })).sort((a, b) => b.v - a.v);
-  if (list.length > 7) { const rest = list.slice(6); list = list.slice(0, 6); list.push({ id: "_rest", v: rest.reduce((t, x) => t + x.v, 0), c: { name: `Anna (${rest.length} kategoriar)`, color: "#9aa1b5" }, n: rest.length }); }
+  UI.stRest = []; if (list.length > 7) { const rest = list.slice(6); UI.stRest = rest.map(x => x.id); list = list.slice(0, 6); list.push({ id: "_rest", v: rest.reduce((t, x) => t + x.v, 0), c: { name: `Anna (${rest.length} kategoriar)`, color: "#9aa1b5" }, n: rest.length }); }
   const R = 42, C = 2 * Math.PI * R, gap = list.length > 1 ? 1.2 : 0;
   let off = 0;
   const segs = list.map(x => {
     const len = x.v / total * C, d = Math.max(0.01, len - gap);
-    const s = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="${x.c.color}" stroke-width="16" stroke-dasharray="${d} ${C - d}" stroke-dashoffset="${-off}" transform="rotate(-90 60 60)"><title>${esc(x.c.name)}: ${Math.round(x.v / total * 100)} % · ${kr(x.v)}</title></circle>`;
+    const s = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="${x.c.color}" stroke-width="16" stroke-dasharray="${d} ${C - d}" stroke-dashoffset="${-off}" transform="rotate(-90 60 60)" data-a="st-cat" data-v="${x.id}" style="cursor:pointer"><title>${esc(x.c.name)}: ${Math.round(x.v / total * 100)} % · ${kr(x.v)}</title></circle>`;
     off += len; return s;
   }).join("");
   const pct = v => { const p = v / total * 100; return p < 1 ? "<1 %" : Math.round(p) + " %"; };
   return `<div class="stdonut">
     <svg viewBox="0 0 120 120" role="img" aria-label="Fordeling av utgifter">${segs}
       <text x="60" y="56" text-anchor="middle" class="dl">Totalt ut</text><text x="60" y="72" text-anchor="middle" class="dv">${kr(total)}</text></svg>
-    <div class="stleg">${list.map(x => `<div class="lr">${x.id === "_rest" ? `<span class="sw" style="background:${x.c.color}"></span>` : icon(x.c, "sm")}<span class="ln">${esc(x.c.name)}</span><b class="num">${pct(x.v)}</b><span class="num lv">${kr(x.v)}</span></div>`).join("")}</div>
+    <div class="stleg">${list.map(x => `<button class="lr" data-a="st-cat" data-v="${x.id}" aria-label="Sjå alle trekk i ${esc(x.c.name)}">${x.id === "_rest" ? `<span class="sw" style="background:${x.c.color}"></span>` : icon(x.c, "sm")}<span class="ln">${esc(x.c.name)}</span><b class="num">${pct(x.v)}</b><span class="num lv">${kr(x.v)}</span><span class="chev" aria-hidden="true">›</span></button>`).join("")}</div>
   </div>`;
+}
+function openStatCat(id) {
+  const L = UI.stLast; if (!L) return;
+  const ids = id === "_rest" ? UI.stRest || [] : [id];
+  const c = id === "_rest" ? null : CAT_BY_ID[id] || CAT_BY_ID.anna;
+  const list = L.list.filter(o => ids.includes(o.e.cat)).sort((a, b) => a.eff < b.eff ? 1 : a.eff > b.eff ? -1 : 0);
+  const total = list.reduce((t, o) => t + o.amt, 0);
+  const name = c ? c.name : "Andre kategoriar";
+  // Gruppert per månad, nyaste først
+  const groups = [];
+  for (const o of list) { const k = monthKey(o.eff); let g = groups[groups.length - 1]; if (!g || g.k !== k) groups.push(g = { k, list: [], sum: 0 }); g.list.push(o); g.sum += o.amt; }
+  openSheet(`${head(esc(name))}
+  <div class="sheet-body">
+    <div class="occ-hero live">${c ? icon(c, "lg") : ""}<div><div class="t num">${kr(total)}</div>
+      <div class="s">${esc(L.label[0].toUpperCase() + L.label.slice(1))} · ${list.length} ${list.length === 1 ? "trekk" : "trekk"}${L.planned ? " · planlagt" : ""}</div>
+      ${list.length > 1 ? `<div class="s">Snitt ${kr(total / list.length)} per trekk</div>` : ""}</div></div>
+    ${groups.map(g => `<div class="field"><span class="lab st-gh"><span>${monthName(g.k)[0].toUpperCase() + monthName(g.k).slice(1)}</span><b class="num">${kr(g.sum)}</b></span>
+      <div class="list">${g.list.map(o => occRow(o, { abs: true })).join("")}</div></div>`).join("") || `<div class="empty">Ingen trekk i denne kategorien i perioden.</div>`}
+  </div>
+  <div class="sheet-foot"><span class="grow"></span><button class="btn primary" data-a="close">Lukk</button></div>`, "catdetail");
 }
 function viewStatistikk() {
   const n = UI.stRange || 6;
@@ -848,6 +868,7 @@ function viewStatistikk() {
   const full = rows.filter(r => r.k < monthKey(TODAY) && (r.inn || r.ut));
   const avg = f => full.length ? full.reduce((t, r) => t + f(r), 0) / full.length : 0;
   const label = UI.stMonth ? monthName(UI.stMonth) : `${monthName(rows[0].k, true)} – ${monthName(rows[rows.length - 1].k, true)}`;
+  UI.stLast = { list: dList, label, planned };
   const top = dList.slice().sort((a, b) => b.amt - a.amt).slice(0, 5);
   const quick = list.filter(o => o.e.quick), quickSum = quick.reduce((t, o) => t + o.amt, 0);
   const tile = (l, v, cls = "", sub = "") => `<div class="sttile ${cls}"><span>${l}</span><b class="num">${kr(v)}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
@@ -1601,6 +1622,7 @@ document.addEventListener("click", ev => {
   if (a === "overlay") { if (ev.target === t) { const sh = t.querySelector(".sheet"); if (sh) { sh.classList.remove("nudge"); void sh.offsetWidth; sh.classList.add("nudge"); } } return; }
   switch (a) {
     case "st-range": UI.stRange = Number(v); UI.stMonth = null; render(); break;
+    case "st-cat": openStatCat(v); break;
     case "st-month": UI.stMonth = v && UI.stMonth !== v ? v : null; render(); break;
     case "tab": UI.view = v; UI.calDay = null; closeSheet(); render(); scrollTo({ top: 0 }); break;
     case "close": if (sheetKind === "cat" && cBack()) break; closeSheet(); break;

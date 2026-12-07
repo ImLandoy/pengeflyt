@@ -635,3 +635,7 @@ button, .row, .pick, .daycell { -webkit-tap-highlight-color: transparent; }
 .stleg .ln { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stleg .lv { color: var(--muted); font-size: .8rem; min-width: 70px; text-align: right; }
 @media (max-width: 520px) { .stdonut { grid-template-columns: 1fr; } .stdonut svg { max-width: 220px; margin: 0 auto; } }
+.stleg .lr { grid-template-columns: auto 1fr auto auto auto; background: none; border: 0; padding: 4px 6px; margin: 0 -6px; border-radius: 10px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.stleg .lr:hover { background: var(--accent-soft); }
+.stleg .chev { color: var(--muted); font-size: 1.2rem; line-height: 1; }
+.st-gh { display: flex; justify-content: space-between; gap: 8px; }
