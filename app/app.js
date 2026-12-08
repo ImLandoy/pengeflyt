@@ -118,6 +118,8 @@ function migrate(s) {
   s.recent = Array.isArray(s.recent) ? s.recent : [];
   s.quick = Array.isArray(s.quick) ? s.quick : defaultQuick();
   s.budgets = s.budgets && typeof s.budgets === "object" ? s.budgets : {};
+  s.notes = Array.isArray(s.notes) ? s.notes : [];
+  s.folders = Array.isArray(s.folders) ? s.folders : [];
   return s;
 }
 
@@ -497,6 +499,115 @@ function sumBoxes(r, opt = {}) {
   <details class="explain"><summary>Slik er tala rekna</summary><p>${EXPLAIN[opt.explain || "month"]}</p></details>`;
 }
 
+/* ================= Notat */
+const NOTE_COLORS = [["gul", "Gul"], ["gron", "Grøn"], ["bla", "Blå"], ["rosa", "Rosa"], ["lilla", "Lilla"]];
+let NE = null; // notatet som blir redigert
+const folderById = id => (S.folders || []).find(f => f.id === id);
+function folderPath(id) { const out = []; let f = folderById(id); while (f && out.length < 20) { out.unshift(f); f = folderById(f.parent); } return out; }
+function folderCount(id) {
+  // Tal på notat i mappa, medrekna undermapper
+  let n = (S.notes || []).filter(x => (x.folder || null) === id).length;
+  for (const f of (S.folders || []).filter(x => (x.parent || null) === id)) n += folderCount(f.id);
+  return n;
+}
+function viewNotat() {
+  const cur = UI.noteFolder && folderById(UI.noteFolder) ? UI.noteFolder : (UI.noteFolder = null);
+  const path = folderPath(cur);
+  const folders = (S.folders || []).filter(f => (f.parent || null) === cur).sort((a, b) => a.name.localeCompare(b.name, "nn"));
+  const notes = (S.notes || []).filter(n => (n.folder || null) === cur).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const back = cur ? `<button class="btn ghost sm" data-a="nf-up">← ${esc(path.length > 1 ? path[path.length - 2].name : "Notat")}</button>` : `<button class="btn ghost sm" data-a="tab" data-v="${UI.prevView || "oversikt"}">← Tilbake</button>`;
+  const crumbs = `<nav class="crumbs" aria-label="Mapper"><button data-a="nf-open" data-id="">Notat</button>${path.map((f, i) => `<span>›</span>${i === path.length - 1 ? `<b>${esc(f.name)}</b>` : `<button data-a="nf-open" data-id="${f.id}">${esc(f.name)}</button>`}`).join("")}</nav>`;
+  const folderSvg = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4l2 2.5h7A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>`;
+  return `<section class="card notes-head">
+      ${back}
+      <h2 style="margin:0">${esc(cur ? path[path.length - 1].name : "Notat")}</h2>
+      <div class="nh-acts">
+        ${cur ? `<button class="btn ghost sm" data-a="nf-edit" data-id="${cur}">Endre mappe</button>` : ""}
+        <button class="btn sm" data-a="nf-new">+ Ny mappe</button>
+        <button class="btn primary sm" data-a="note-new">+ Nytt notat</button>
+      </div>
+      ${path.length > 1 ? crumbs : ""}
+    </section>
+    ${folders.length ? `<div class="folders">${folders.map(f => { const n = folderCount(f.id), sub = (S.folders || []).filter(x => x.parent === f.id).length;
+      return `<button class="folder n-${f.color || "gul"}" data-a="nf-open" data-id="${f.id}">${folderSvg}<span class="fn">${esc(f.name)}</span><small>${n} ${n === 1 ? "notat" : "notat"}${sub ? ` · ${sub} ${sub === 1 ? "mappe" : "mapper"}` : ""}</small></button>`; }).join("")}</div>` : ""}
+    ${notes.length ? `<div class="notes">${notes.map(n => `<button class="note n-${n.color || "gul"}" data-a="note-open" data-id="${n.id}">
+        ${n.title ? `<b class="nt">${esc(n.title)}</b>` : ""}<span class="nx">${esc(n.text || "")}</span>
+        <small>${n.updated ? "Endra " + fmtDate(localISO(n.updated)) : ""}</small></button>`).join("")}</div>`
+      : folders.length ? "" : `<section class="card"><div class="empty">${cur ? "Mappa er tom. Legg til eit notat eller ei undermappe." : "Her kan du skrive små lappar til deg sjølv, til dømes «Sjekk om straumavtalen kan byttast». Lag mapper for å halde orden, til dømes «Vitser» eller «Ønskeliste»."}</div></section>`}`;
+}
+let FE = null; // mappa som blir redigert
+function openFolder(id) {
+  const f = id ? folderById(id) : null;
+  FE = f ? { ...f } : { id: null, name: "", color: "gul", parent: UI.noteFolder || null };
+  openSheet(`${head(f ? "Endre mappe" : "Ny mappe")}
+  <div class="sheet-body">
+    <div class="field"><label for="nf-name">Namn på mappa</label><input class="input" id="nf-name" maxlength="40" value="${esc(FE.name)}" placeholder="Til dømes «Vitser»"></div>
+    <div class="field"><span class="lab">Farge</span><div class="chips" id="nf-cols">${folderColChips()}</div></div>
+    ${f ? `<p class="hint">Slettar du mappa, blir innhaldet flytta til ${esc(folderById(f.parent)?.name || "Notat")}.</p>` : ""}
+    <div class="err" id="nf-err" role="alert"></div>
+  </div>
+  <div class="sheet-foot">${f ? `<button class="btn ghost danger" data-a="nf-del">Slett mappa</button>` : ""}<span class="grow"></span><button class="btn" data-a="close">Avbryt</button><button class="btn primary" data-a="nf-save">Lagre</button></div>`, "folder");
+  setTimeout(() => $("#nf-name")?.focus(), 50);
+}
+const folderColChips = () => NOTE_COLORS.map(([k, l]) => `<button class="chip note-chip n-${k}" data-a="nf-col" data-v="${k}" aria-pressed="${FE.color === k}"><i></i>${l}</button>`).join("");
+function folderSave() {
+  const name = $("#nf-name").value.trim();
+  if (!name) { $("#nf-err").textContent = "Gi mappa eit namn."; return; }
+  S.folders = S.folders || [];
+  if (FE.id) { const f = folderById(FE.id); f.name = name; f.color = FE.color; }
+  else S.folders.push({ id: uid(), name, color: FE.color, parent: FE.parent || null });
+  closeSheet(); commit(); toast(FE.id ? "Mappa er endra" : `Mappa «${name}» er laga`);
+}
+function folderDel() {
+  const f = folderById(FE.id); if (!f) return;
+  const snap = JSON.stringify({ folders: S.folders, notes: S.notes });
+  const up = f.parent || null;
+  for (const n of S.notes) if (n.folder === f.id) n.folder = up;
+  for (const x of S.folders) if (x.parent === f.id) x.parent = up;
+  S.folders = S.folders.filter(x => x.id !== f.id);
+  if (UI.noteFolder === f.id) UI.noteFolder = up;
+  closeSheet(); commit();
+  toast(`Mappa «${f.name}» er sletta`, () => { const o = JSON.parse(snap); S.folders = o.folders; S.notes = o.notes; commit(); });
+}
+// Alle mapper som val i ein liste, med innrykk for undermapper
+function folderOptions(sel) {
+  const out = [`<option value="">Notat (øvst)</option>`];
+  const walk = (parent, depth) => (S.folders || []).filter(f => (f.parent || null) === parent).sort((a, b) => a.name.localeCompare(b.name, "nn"))
+    .forEach(f => { out.push(`<option value="${f.id}" ${f.id === sel ? "selected" : ""}>${"  ".repeat(depth)}${depth ? "└ " : ""}${esc(f.name)}</option>`); walk(f.id, depth + 1); });
+  walk(null, 0); return out.join("");
+}
+function localISO(ms) { const d = new Date(ms); return iso(d.getFullYear(), d.getMonth() + 1, d.getDate()); }
+function openNote(id) {
+  const n = id ? (S.notes || []).find(x => x.id === id) : null;
+  NE = n ? { ...n } : { id: null, title: "", text: "", color: "gul", folder: UI.noteFolder || null };
+  openSheet(`${head(n ? "Notat" : "Nytt notat")}
+  <div class="sheet-body">
+    <div class="field"><label for="nt-title">Overskrift (valfritt)</label><input class="input" id="nt-title" maxlength="80" value="${esc(NE.title)}" placeholder="Til dømes «Huskeliste»"></div>
+    <div class="field"><label for="nt-text">Notat</label><textarea class="input note-ta n-${NE.color}" id="nt-text" rows="8" placeholder="Skriv her …">${esc(NE.text)}</textarea></div>
+    <div class="field"><span class="lab">Farge</span><div class="chips" id="nt-cols">${noteColChips()}</div></div>
+    ${(S.folders || []).length ? `<div class="field"><label for="nt-folder">Mappe</label><select class="input" id="nt-folder">${folderOptions(NE.folder || "")}</select></div>` : ""}
+  </div>
+  <div class="sheet-foot">${n ? `<button class="btn ghost danger" data-a="note-del">Slett</button>` : ""}<span class="grow"></span><button class="btn" data-a="close">Avbryt</button><button class="btn primary" data-a="note-save">Lagre</button></div>`, "note");
+  setTimeout(() => $("#nt-text")?.focus(), 50);
+}
+const noteColChips = () => NOTE_COLORS.map(([k, l]) => `<button class="chip note-chip n-${k}" data-a="note-col" data-v="${k}" aria-pressed="${NE.color === k}"><i></i>${l}</button>`).join("");
+function noteSave() {
+  const title = $("#nt-title").value.trim(), text = $("#nt-text").value.replace(/\s+$/, "");
+  S.notes = S.notes || [];
+  if (!title && !text.trim()) { if (NE.id) S.notes = S.notes.filter(x => x.id !== NE.id); closeSheet(); commit(); return; }
+  const folder = $("#nt-folder") ? $("#nt-folder").value || null : NE.folder || null;
+  const n = { id: NE.id || uid(), title, text, color: NE.color, folder, updated: Date.now() };
+  const i = S.notes.findIndex(x => x.id === n.id);
+  if (i >= 0) S.notes[i] = n; else S.notes.push(n);
+  closeSheet(); commit(); toast(folder !== (UI.noteFolder || null) ? `Notatet er lagra i ${folderById(folder)?.name || "Notat"}` : "Notatet er lagra");
+}
+function noteDel() {
+  const i = (S.notes || []).findIndex(x => x.id === NE.id); if (i < 0) return;
+  const [gone] = S.notes.splice(i, 1);
+  closeSheet(); commit();
+  toast("Notatet er sletta", () => { S.notes.splice(i, 0, gone); commit(); });
+}
+
 /* ================= Visingar */
 function topbar() {
   const tabs = [["oversikt", "Oversikt"], ["budsjett", "Budsjett"], ["kalender", "Kalender"], ["statistikk", "Statistikk"], ["postar", "Faste postar"], ["kontoar", "Kontoar"]].filter(([k]) => SHOW_BUDGET || k !== "budsjett");
@@ -505,6 +616,7 @@ function topbar() {
     <div class="save-state" id="save"></div>
     ${WEB && installPrompt && !isStandalone() ? `<button class="btn sm primary install-btn" data-a="install"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Installer app</span></button>` : ""}
     ${WEB ? `<button class="btn sm theme-btn" data-a="account" aria-label="Konto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Konto</span></button>` : ""}
+    <button class="btn sm theme-btn${UI.view === "notat" ? " on" : ""}" data-a="notes" aria-label="Notat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4M8 12h8M8 16h5"/></svg><span>Notat</span></button>
     <button class="btn sm theme-btn" data-a="theme" aria-label="Vel tema">${SEASON_ICON[seasonNow()] || ""}<span>${themeLabel()}</span></button>
     <nav class="tabs" aria-label="Visingar">${tabs.map(([v, n]) => `<button data-a="tab" data-v="${v}" ${UI.view === v ? 'aria-current="page"' : ""}>${n}</button>`).join("")}</nav>
   </header>
@@ -996,7 +1108,7 @@ function render() {
   ALL = buildOcc(null, addMonths(TODAY, 13));
   BAL = balances();
   if (!SHOW_BUDGET && UI.view === "budsjett") UI.view = "oversikt";
-  const v = { oversikt: viewOversikt, budsjett: viewBudsjett, kalender: viewKalender, statistikk: viewStatistikk, postar: viewPostar, kontoar: viewKontoar }[UI.view] || viewOversikt;
+  const v = { oversikt: viewOversikt, budsjett: viewBudsjett, kalender: viewKalender, statistikk: viewStatistikk, notat: viewNotat, postar: viewPostar, kontoar: viewKontoar }[UI.view] || viewOversikt;
   $("#app").innerHTML = topbar() + v();
   setSave(saveState);
   const q0 = S.quick[0]; const fq = $("#fab-quick");
@@ -1622,6 +1734,19 @@ document.addEventListener("click", ev => {
   if (a === "overlay") { if (ev.target === t) { const sh = t.querySelector(".sheet"); if (sh) { sh.classList.remove("nudge"); void sh.offsetWidth; sh.classList.add("nudge"); } } return; }
   switch (a) {
     case "st-range": UI.stRange = Number(v); UI.stMonth = null; render(); break;
+    case "notes": if (UI.view !== "notat") UI.prevView = UI.view; UI.view = "notat"; UI.calDay = null; closeSheet(); render(); scrollTo({ top: 0 }); break;
+    case "note-new": openNote(null); break;
+    case "nf-new": openFolder(null); break;
+    case "nf-edit": openFolder(t.dataset.id); break;
+    case "nf-open": UI.noteFolder = t.dataset.id || null; render(); scrollTo({ top: 0 }); break;
+    case "nf-up": UI.noteFolder = folderById(UI.noteFolder)?.parent || null; render(); scrollTo({ top: 0 }); break;
+    case "nf-col": FE.color = v; FE.name = $("#nf-name").value; $("#nf-cols").innerHTML = folderColChips(); break;
+    case "nf-save": folderSave(); break;
+    case "nf-del": folderDel(); break;
+    case "note-open": openNote(t.dataset.id); break;
+    case "note-col": NE.color = v; NE.title = $("#nt-title").value; $("#nt-cols").innerHTML = noteColChips(); $("#nt-text").className = `input note-ta n-${v}`; break;
+    case "note-save": noteSave(); break;
+    case "note-del": noteDel(); break;
     case "st-cat": openStatCat(v); break;
     case "st-month": UI.stMonth = v && UI.stMonth !== v ? v : null; render(); break;
     case "tab": UI.view = v; UI.calDay = null; closeSheet(); render(); scrollTo({ top: 0 }); break;
@@ -1812,6 +1937,8 @@ window.pfBack = () => {
     if (sheetKind === "qedit") { openQuickCfg(); return true; }
     closeSheet(); return true;
   }
+  if (UI.view === "notat" && UI.noteFolder) { UI.noteFolder = folderById(UI.noteFolder)?.parent || null; render(); scrollTo({ top: 0 }); return true; }
+  if (UI.view === "notat") { UI.view = UI.prevView || "oversikt"; render(); scrollTo({ top: 0 }); return true; }
   if (UI.view !== "oversikt") { UI.view = "oversikt"; UI.calDay = null; render(); scrollTo({ top: 0 }); return true; }
   return false;
 };

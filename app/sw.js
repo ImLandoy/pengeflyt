@@ -1,8 +1,8 @@
 // Pengeflyt service worker: gjer at appen kan installerast og opnast raskt.
 // Alltid nettverket først, så du får nyaste versjon når du er på nett. Mellomlageret blir berre
 // brukt når du er utan nett. Dataa dine ligg i Firebase og blir ikkje lagra her.
-const CACHE = "pengeflyt-v20";
-const CORE = ["./", "./index.html", "./style.css?v=20", "./icons.js?v=20", "./app.js?v=20", "./firebase-store.js?v=20", "./manifest.webmanifest", "./icon-192.png"];
+const CACHE = "pengeflyt-v22";
+const CORE = ["./", "./index.html", "./style.css?v=22", "./icons.js?v=22", "./app.js?v=22", "./firebase-store.js?v=22", "./manifest.webmanifest", "./icon-192.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).catch(() => {}));
