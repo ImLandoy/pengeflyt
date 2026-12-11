@@ -648,6 +648,7 @@ function viewOversikt() {
       ${seasonNow() ? `<div class="season-tag">${SEASONS[seasonNow()].greet}</div>` : ""}
       <div class="label">${shown.length === S.accounts.length ? "Samla saldo i dag" : `Saldo i dag, ${shown.length} av ${S.accounts.length} kontoar`}</div>
       <div class="big">${kr(total)}</div>
+      ${S.accounts.length > 1 ? `<div class="hero-accs">${S.accounts.map(a => { const b = BAL[a.id] || 0; return `<button class="ha${UI.hidden[a.id] ? " off" : ""}" data-a="acc" data-id="${a.id}" style="--acol:${a.color}"><i></i><span class="n">${esc(a.name)}</span><b class="num${b < 0 ? " neg" : ""}">${kr(b)}</b></button>`; }).join("")}</div>` : ""}
       <div class="facts">
         <div><span>Lågaste punkt</span><b>${kr(low.v)} · ${fmtDate(low.d)}</b></div>
         <div><span>Om ${UI.months} månader</span><b>${kr(endV)}</b></div>

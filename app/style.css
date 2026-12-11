@@ -666,3 +666,13 @@ textarea.note-ta { resize: vertical; min-height: 160px; line-height: 1.45; color
 .folder svg { grid-row: 1 / 3; width: 34px; height: 34px; color: rgba(43, 42, 34, .55); }
 .folder .fn { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder small { color: rgba(43, 42, 34, .65); font-size: .75rem; }
+
+/* ---- Kontoar under samla saldo */
+.hero-accs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); gap: 6px; margin: 2px 0 14px; }
+.hero-accs .ha { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: 7px; row-gap: 1px; padding: 7px 10px; border: 0; border-radius: 10px; background: rgba(255, 255, 255, .14); color: inherit; font: inherit; font-size: .88rem; text-align: left; cursor: pointer; }
+.hero-accs .ha:hover { background: rgba(255, 255, 255, .24); }
+.hero-accs .ha i { width: 8px; height: 8px; border-radius: 50%; background: var(--acol); box-shadow: 0 0 0 2px rgba(255, 255, 255, .7); }
+.hero-accs .ha .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .9; }
+.hero-accs .ha b { grid-column: 2; font-variant-numeric: tabular-nums; font-size: .98rem; }
+.hero-accs .ha .n { font-size: .8rem; }
+.hero-accs .ha.off { opacity: .5; }
