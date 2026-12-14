@@ -489,12 +489,15 @@ const EXPLAIN = {
 };
 function sumBoxes(r, opt = {}) {
   const L = opt.labels || ["Inn", "Ut", "Sparing", "Til overs"];
-  const box = (lab, val, st, tip) => `<div title="${esc(tip)}"><span>${lab}</span><b class="num" ${st ? `style="${st}"` : ""}>${kr(val)}</b></div>`;
+  const R = opt.range;
+  const box = (lab, val, st, tip, k) => R
+    ? `<button class="sumbtn" data-a="sum-open" data-v="${k}" data-s="${R.start}" data-e="${R.end}" data-t="${esc(R.title)}" title="${esc(tip)} – trykk for å sjå alt"><span>${lab}</span><b class="num" ${st ? `style="${st}"` : ""}>${kr(val)}</b><em aria-hidden="true">›</em></button>`
+    : `<div title="${esc(tip)}"><span>${lab}</span><b class="num" ${st ? `style="${st}"` : ""}>${kr(val)}</b></div>`;
   return `<div class="sum4" ${opt.style ? `style="${opt.style}"` : ""}>
-    ${box(L[0], r.inn, "color:var(--good)", "Alle inntekter")}
-    ${box(L[1], r.ut, "", "Alle utgifter")}
-    ${box(L[2], r.spar, "color:var(--accent)", "Flytta til sparekontoar")}
-    ${box(L[3], r.att, r.att < 0 ? "color:var(--bad)" : "", "Inn − Ut − Sparing")}
+    ${box(L[0], r.inn, "color:var(--good)", "Alle inntekter", "in")}
+    ${box(L[1], r.ut, "", "Alle utgifter", "out")}
+    ${box(L[2], r.spar, "color:var(--accent)", "Flytta til sparekontoar", "spar")}
+    ${box(L[3], r.att, r.att < 0 ? "color:var(--bad)" : "", "Inn − Ut − Sparing", "att")}
   </div>
   <details class="explain"><summary>Slik er tala rekna</summary><p>${EXPLAIN[opt.explain || "month"]}</p></details>`;
 }
@@ -670,7 +673,7 @@ function viewOversikt() {
       <div class="card-head"><div style="min-width:0"><h2>${periodTitle(per)}</h2><div class="per-sub">${cyc().type === "pay" ? "Lønningsperiode" : "Kalendermånad"} · ${daysLeft === 0 ? "siste dag" : `${daysLeft} ${daysLeft === 1 ? "dag" : "dagar"} att`}${cyc().type === "pay" ? ` · neste løn ${relDate(addDays(me, 1))}` : ""}</div></div>
         <button class="btn sm per-btn" data-a="cycle" aria-label="Endre budsjettperiode">${cyc().type === "pay" ? "Endre" : "Bruk lønningsperiode"}</button></div>
       <div class="per-bar" aria-hidden="true"><i style="width:${Math.min(100, (diffDays(ms, TODAY) + 1) / (diffDays(ms, me) + 1) * 100)}%"></i></div>
-      ${sumBoxes(sums)}
+      ${sumBoxes(sums, { range: { start: ms, end: me, title: periodTitle(per) } })}
       <div class="bars">${cats.map(([id, v]) => { const c = CAT_BY_ID[id] || CAT_BY_ID.anna; return barBtn(id, v, maxC); }).join("") || `<div class="empty">Ingen utgifter denne månaden enno.</div>`}</div>
       ${allCats.length > cats.length ? `<button class="btn ghost sm" data-a="cat-all" style="margin-top:8px">Sjå alle ${allCats.length} kategoriane →</button>` : ""}
       </section>
@@ -787,6 +790,44 @@ function barBtn(id, v, maxC) {
   const c = CAT_BY_ID[id] || CAT_BY_ID.anna;
   return `<button class="bar row bar-btn" style="--cat:${c.color}" data-a="cat-detail" data-id="${id}" aria-label="${esc(c.name)}: ${kr(v)}. Vis postane">${icon(c, "sm")}<div class="lbl"><div><span>${esc(c.name)}</span><b class="num">${kr(v)}</b></div><div class="track"><div class="fill" style="width:${Math.max(4, v / maxC * 100)}%"></div></div></div></button>`;
 }
+// Alt som ligg bak ein av summane Inn / Ut / Sparing / Til overs
+function openSumDetail(k, start, end, title) {
+  const occ = buildOcc(start, end).filter(o => o.status !== "skipped" && o.date >= start && o.date <= end);
+  const r = monthSums(occ);
+  const T = title[0].toUpperCase() + title.slice(1);
+  const pick = { in: o => o.e.kind === "in", out: o => o.e.kind === "out", spar: o => o.e.kind === "move" && savingDelta(o.e, o.amt) !== 0 };
+  const val = o => k === "spar" ? savingDelta(o.e, o.amt) : o.amt;
+  const done = o => o.done && o.eff <= TODAY;
+  const sec = (h, list, empty) => { const sum = list.reduce((t, o) => t + val(o), 0);
+    return list.length ? `<div class="field"><span class="lab st-gh"><span>${h} · ${list.length}</span><b class="num">${kr(sum)}</b></span><div class="list">${list.map(o => occRow(o, { abs: true })).join("")}</div></div>` : (empty ? `<p class="hint">${empty}</p>` : ""); };
+  if (k === "att") {
+    const line = (lab, v, kk, col) => `<button class="row click" data-a="sum-open" data-v="${kk}" data-s="${start}" data-e="${end}" data-t="${esc(title)}"><div><div class="t">${lab}</div></div><div class="right"><b class="num" style="${col || ""}">${kr(v)}</b></div></button>`;
+    openSheet(`${head("Til overs")}
+    <div class="sheet-body"><p class="hint" style="margin:0">${esc(T)}. Til overs er det som står att når utgifter og sparing er trekt frå inntektene.</p>
+      <div class="list">${line("Inn", r.inn, "in", "color:var(--good)")}${line("− Ut", r.ut, "out")}${line("− Sparing", r.spar, "spar", "color:var(--accent)")}</div>
+      <div class="occ-hero live"><div><div class="s">Til overs</div><div class="t num" style="${r.att < 0 ? "color:var(--bad)" : ""}">${kr(r.att)}</div></div></div>
+    </div><div class="sheet-foot"><span class="grow"></span><button class="btn primary" data-a="close">Lukk</button></div>`, "sumdetail");
+    return;
+  }
+  const list = occ.filter(pick[k]).sort((a, b) => a.eff < b.eff ? -1 : a.eff > b.eff ? 1 : 0);
+  const total = list.reduce((t, o) => t + val(o), 0);
+  const name = { in: "Inn", out: "Ut", spar: "Sparing" }[k];
+  const words = { in: ["Har kome inn", "Kjem"], out: ["Trekt og betalt", "Står att"], spar: ["Overført", "Står att"] }[k];
+  // Fordeling på kategoriar for utgifter og inntekter
+  const by = {}; if (k !== "spar") for (const o of list) by[o.e.cat] = (by[o.e.cat] || 0) + o.amt;
+  const cats = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  openSheet(`${head(name)}
+  <div class="sheet-body">
+    <div class="occ-hero live"><div><div class="t num" style="${k === "in" ? "color:var(--good)" : k === "spar" ? "color:var(--accent)" : ""}">${kr(total)}</div>
+      <div class="s">${esc(T)} · ${list.length} ${list.length === 1 ? "post" : "postar"}</div></div></div>
+    ${cats.length > 1 ? `<div class="field"><span class="lab">Fordelt på kategoriar</span><div class="catsplit">${cats.map(([id, v]) => { const c = CAT_BY_ID[id] || CAT_BY_ID.anna;
+      return `<div class="cs">${icon(c, "sm")}<span class="n">${esc(c.name)}</span><span class="p">${Math.round(v / total * 100)} %</span><b class="num">${kr(v)}</b><i style="--w:${v / cats[0][1] * 100}%;--c:${c.color}"></i></div>`; }).join("")}</div></div>` : ""}
+    ${sec(words[0], list.filter(done))}
+    ${sec(words[1], list.filter(o => !done(o)))}
+    ${list.length ? "" : `<div class="empty">Ingenting her i perioden.</div>`}
+  </div>
+  <div class="sheet-foot"><span class="grow"></span><button class="btn primary" data-a="close">Lukk</button></div>`, "sumdetail");
+}
 function periodOut() {
   const per = periodFor(TODAY);
   return { per, list: ALL.filter(o => o.e.kind === "out" && o.status !== "skipped" && o.date >= per.start && o.date <= per.end) };
@@ -844,7 +885,7 @@ function viewKalender() {
     <section class="card">
       <div class="cal-head"><button class="iconbtn" data-a="cal" data-v="-1" aria-label="Førre månad">‹</button><h2>${MONTHS[m - 1]} ${y}</h2>
         <button class="btn sm" data-a="cal" data-v="0">I dag</button><button class="iconbtn" data-a="cal" data-v="1" aria-label="Neste månad">›</button></div>
-      ${sumBoxes(sums, { style: "margin-bottom:6px" })}
+      ${sumBoxes(sums, { style: "margin-bottom:6px", range: { start: first, end: last, title: `${MONTHS[m - 1]} ${y}` } })}
       <div class="calgrid">${(S.lang === "nb" ? ["ma", "ti", "on", "to", "fr", "lø", "sø"] : ["må", "ty", "on", "to", "fr", "la", "su"]).map(d => `<div class="dow">${d}</div>`).join("")}${cells}</div>
     </section>
     ${daySaldoCard(UI.calDay || TODAY)}
@@ -1748,6 +1789,7 @@ document.addEventListener("click", ev => {
     case "note-col": NE.color = v; NE.title = $("#nt-title").value; $("#nt-cols").innerHTML = noteColChips(); $("#nt-text").className = `input note-ta n-${v}`; break;
     case "note-save": noteSave(); break;
     case "note-del": noteDel(); break;
+    case "sum-open": openSumDetail(v, t.dataset.s, t.dataset.e, t.dataset.t); break;
     case "st-cat": openStatCat(v); break;
     case "st-month": UI.stMonth = v && UI.stMonth !== v ? v : null; render(); break;
     case "tab": UI.view = v; UI.calDay = null; closeSheet(); render(); scrollTo({ top: 0 }); break;

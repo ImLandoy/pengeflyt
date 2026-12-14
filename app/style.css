@@ -676,3 +676,16 @@ textarea.note-ta { resize: vertical; min-height: 160px; line-height: 1.45; color
 .hero-accs .ha b { grid-column: 2; font-variant-numeric: tabular-nums; font-size: .98rem; }
 .hero-accs .ha .n { font-size: .8rem; }
 .hero-accs .ha.off { opacity: .5; }
+
+/* ---- Trykkbare summar */
+.sum4 .sumbtn { position: relative; display: block; width: 100%; text-align: left; background: var(--bg); border: 0; border-radius: 12px; padding: 10px 12px; min-width: 0; font: inherit; color: inherit; cursor: pointer; transition: background .15s, transform .15s; }
+.sum4 .sumbtn:hover { background: var(--accent-soft); }
+.sum4 .sumbtn:active { transform: scale(.98); }
+.sum4 .sumbtn em { position: absolute; right: 9px; top: 7px; font-style: normal; color: var(--muted); font-size: 1rem; line-height: 1; }
+.sum4 .sumbtn:last-child { background: color-mix(in oklab, var(--accent) 9%, var(--surface)); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 30%, transparent); }
+.bsum .sum4 .sumbtn:last-child b { color: inherit; }
+.catsplit { display: grid; gap: 8px; }
+.catsplit .cs { display: grid; grid-template-columns: auto 1fr auto auto; gap: 4px 10px; align-items: center; font-size: .9rem; }
+.catsplit .cs .p { color: var(--muted); font-size: .8rem; }
+.catsplit .cs i { grid-column: 2 / 5; height: 6px; border-radius: 3px; background: var(--line); position: relative; overflow: hidden; }
+.catsplit .cs i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w); background: var(--c); border-radius: 3px; }
