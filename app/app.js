@@ -1204,7 +1204,7 @@ function drawChart() {
     <circle cx="${lowX}" cy="${lowY}" r="5" fill="#fff"/><circle cx="${lowX}" cy="${lowY}" r="9" fill="none" stroke="#fff" stroke-opacity=".5"/>
     <text x="${Math.min(Math.max(lowX, 60), W - 60)}" y="${lowY + 24 > H - B - 2 ? lowY - 14 : lowY + 24}" text-anchor="middle" style="font-weight:700;opacity:1">Lågast ${kr(pts[li].v)}</text>
     <circle cx="${x(pts.length - 1)}" cy="${y(pts[pts.length - 1].v)}" r="4" fill="#fff"/>
-    <g id="tip" style="display:none"><line class="tip-line" y1="${T}" y2="${H - B}"/><circle r="4.5" fill="#fff"/><rect rx="8" height="24" fill="#fff"/><text style="fill:var(--accent);opacity:1;font-weight:700" dy="16"></text></g>
+    <g id="tip" style="display:none"><line class="tip-line" y1="${T}" y2="${H - B}"/><circle class="tip-dot" r="4.5"/><rect class="tip-bg" rx="8" height="24"/><text class="tip-tx" dy="16"></text></g>
   </svg>`;
   const svg = host.querySelector("svg"), tip = svg.querySelector("#tip");
   const move = ev => {

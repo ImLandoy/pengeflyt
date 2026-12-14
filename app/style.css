@@ -791,3 +791,14 @@ html:root.sk-glas body { background:radial-gradient(60% 50% at 10% 0%,#c9b8ff 0,
 /* Lyse design skal vere lyse også når telefonen står i mørk modus */
 html:root.sk-papir, html:root.sk-leik, html:root.sk-fjord, html:root.sk-glas { --warn: #8a5a00; --warn-soft: #fdf0d5; --good-soft: #dcf3e7; --bad-soft: #fbe2e3; color-scheme: light; }
 html:root.sk-natt { color-scheme: dark; }
+
+/* Merkelappen når du peikar på grafen: eigne fargar per design, så talet alltid er synleg */
+#chart .tip-bg { fill: var(--tip-bg, #fff); }
+#chart .tip-dot { fill: var(--tip-bg, #fff); }
+#chart .tip-tx { fill: var(--tip-ink, var(--accent)); opacity: 1; font-weight: 700; }
+html:root.sk-natt { --tip-bg: #c6ff3d; --tip-ink: #0a0a0b; }
+html:root.sk-papir { --tip-bg: #1d1b16; --tip-ink: #fffdf7; }
+html:root.sk-leik { --tip-bg: #fff; --tip-ink: #24183d; }
+html:root.sk-fjord { --tip-bg: #fff; --tip-ink: #24523d; }
+html:root.sk-glas { --tip-bg: #fff; --tip-ink: #3b23c9; }
+.sk-natt #chart .tip-line { stroke: #c6ff3d; } .sk-papir #chart .tip-line { stroke: #1d1b16; }
