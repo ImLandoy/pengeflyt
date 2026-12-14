@@ -119,6 +119,7 @@ function migrate(s) {
   s.quick = Array.isArray(s.quick) ? s.quick : defaultQuick();
   s.budgets = s.budgets && typeof s.budgets === "object" ? s.budgets : {};
   s.notes = Array.isArray(s.notes) ? s.notes : [];
+  s.design = typeof s.design === "string" ? s.design : "standard"; s.theme = "off";
   s.folders = Array.isArray(s.folders) ? s.folders : [];
   return s;
 }
@@ -620,7 +621,7 @@ function topbar() {
     ${WEB && installPrompt && !isStandalone() ? `<button class="btn sm primary install-btn" data-a="install"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Installer app</span></button>` : ""}
     ${WEB ? `<button class="btn sm theme-btn" data-a="account" aria-label="Konto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Konto</span></button>` : ""}
     <button class="btn sm theme-btn${UI.view === "notat" ? " on" : ""}" data-a="notes" aria-label="Notat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4M8 12h8M8 16h5"/></svg><span>Notat</span></button>
-    <button class="btn sm theme-btn" data-a="theme" aria-label="Vel tema">${SEASON_ICON[seasonNow()] || ""}<span>${themeLabel()}</span></button>
+    <button class="btn sm theme-btn" data-a="theme" aria-label="Vel design"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A4.7 4.7 0 0 0 21 9.7C21 5.9 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7" r="1.2" fill="currentColor"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor"/></svg><span>${themeLabel()}</span></button>
     <nav class="tabs" aria-label="Visingar">${tabs.map(([v, n]) => `<button data-a="tab" data-v="${v}" ${UI.view === v ? 'aria-current="page"' : ""}>${n}</button>`).join("")}</nav>
   </header>
   ${S.demo ? `<div class="banner"><span><b>Dette er eksempeldata.</b> Prøv deg fram: godkjenn ei rekning, legg til ein post eller sjå framover i kalenderen.</span><button class="btn sm" data-a="clear-demo">Start med blanke ark</button></div>` : ""}`;
@@ -1074,17 +1075,35 @@ const SEASON_ICON = {
   haust: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 22v-6M12 3l2 4 4-1-1 4 3 2-4 2 1 3-5-1-5 1 1-3-4-2 3-2-1-4 4 1z"/></svg>`,
 };
 const seasonOf = d => Object.keys(SEASONS).find(k => SEASONS[k].months.includes(P(d).m));
-function seasonNow() { const t = S?.theme || "auto"; return t === "off" ? null : t === "auto" ? seasonOf(TODAY) : t; }
-function themeLabel() { const t = S?.theme || "auto"; return t === "off" ? "Standard" : t === "auto" ? `${SEASONS[seasonOf(TODAY)].n} (auto)` : SEASONS[t].n; }
-function applySeason() { const s = seasonNow(); if (s) document.documentElement.dataset.season = s; else delete document.documentElement.dataset.season; }
+// Årstidstemaa er bytte ut med design. Koden for årstider ligg att, men er slått av.
+function seasonNow() { return null; }
+/* ---- Design */
+const DESIGNS = {
+  standard: { n: "Standard", d: "Kobolt-blå, slik appen har sett ut til no." },
+  natt: { n: "Natt", d: "Mørk og moderne med limegrønt.", fonts: "family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600;700" },
+  papir: { n: "Papir", d: "Roleg og elegant, store tal i klassisk skrift.", fonts: "family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600;700" },
+  leik: { n: "Leiken", d: "Fargerik og morosam med tjukke strekar.", fonts: "family=Bricolage+Grotesque:wght@600;800&family=Nunito:wght@500;700;800" },
+  fjord: { n: "Fjord", d: "Nordisk og roleg i skoggrønt.", fonts: "family=Manrope:wght@500;600;700;800" },
+  glas: { n: "Glas", d: "Lyse fargeskyer og frosta glas.", fonts: "family=Plus+Jakarta+Sans:wght@500;600;700;800" },
+};
+const curDesign = () => DESIGNS[S?.design] ? S.design : "standard";
+function themeLabel() { return DESIGNS[curDesign()].n; }
+function applySeason() {
+  delete document.documentElement.dataset.season;
+  const d = curDesign(), r = document.documentElement;
+  for (const k of Object.keys(DESIGNS)) r.classList.toggle("sk-" + k, k === d && k !== "standard");
+  const f = DESIGNS[d].fonts, id = "design-fonts";
+  if (f && document.getElementById(id)?.dataset.d !== d) {
+    document.getElementById(id)?.remove();
+    const l = document.createElement("link"); l.id = id; l.rel = "stylesheet"; l.dataset.d = d;
+    l.href = `https://fonts.googleapis.com/css2?${f}&display=swap`; document.head.appendChild(l);
+  }
+}
 function openTheme() {
-  const cur = S.theme || "auto";
-  const opts = [["auto", "Følgj årstida", `Byter av seg sjølv. No: ${SEASONS[seasonOf(TODAY)].n.toLowerCase()}.`, seasonOf(TODAY)],
-    ["vinter", "Vinter", "Iskald blå med snøfall.", "vinter"], ["var", "Vår", "Friskt grønt og blomeblad.", "var"],
-    ["sommar", "Sommar", "Varm sol og glitrande lys.", "sommar"], ["haust", "Haust", "Raudt og gull med fallande lauv.", "haust"],
-    ["off", "Standard", "Kobolt-blå utan årstider.", null]];
-  openSheet(`${head("Tema")}
-  <div class="sheet-body"><div class="themes">${opts.map(([k, n, d, sz]) => `<button class="theme-opt" data-a="theme-set" data-v="${k}" aria-pressed="${cur === k}"><span class="sw" data-sw="${sz || "off"}"></span><b>${n}</b><span>${d}</span></button>`).join("")}</div></div>
+  const cur = curDesign();
+  openSheet(`${head("Design")}
+  <div class="sheet-body"><p class="hint" style="margin:0 0 10px">Vel korleis appen skal sjå ut. Dataa dine blir ikkje endra.</p>
+  <div class="themes">${Object.entries(DESIGNS).map(([k, o]) => `<button class="theme-opt" data-a="theme-set" data-v="${k}" aria-pressed="${cur === k}"><span class="sw dsw" data-sw="${k}"><i></i><i></i><i></i></span><b>${o.n}</b><span>${o.d}</span></button>`).join("")}</div></div>
   <div class="sheet-foot"><span class="grow"></span><button class="btn primary" data-a="close">Ferdig</button></div>`, "theme");
 }
 
@@ -1847,7 +1866,7 @@ document.addEventListener("click", ev => {
       S.cycle = CY.type === "pay" ? { type: "pay", day: CY.day, weekend: CY.weekend } : { type: "month" };
       closeSheet(); commit(); toast(S.cycle.type === "pay" ? `Oversikta følgjer no lønna di (den ${S.cycle.day}.)` : "Oversikta følgjer no kalendermånaden"); break;
     }
-    case "theme-set": S.theme = v; document.querySelectorAll(".theme-opt").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); FX.season = null; commit(); break;
+    case "theme-set": S.design = v; S.theme = "off"; applySeason(); document.querySelectorAll(".theme-opt").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); FX.season = null; commit(); break;
     case "quick": openQuick(t.dataset.id); break;
     case "quick-cfg": openQuickCfg(); break;
     case "q-cats": QS.open = !QS.open; qRender(); break;
