@@ -174,7 +174,8 @@ function forecast(months) {
     if (o.status === "skipped") continue;
     let when;
     if (o.done) { if (o.eff > TODAY) when = o.eff; else continue; }
-    else if (o.status === "pending") when = TODAY;
+    // Ventar på godkjenning: ikkje med i saldoen i dag, men rekna med frå i morgon i prognosen
+    else if (o.status === "pending") when = addDays(TODAY, 1);
     else when = o.date;
     if (when > end) continue;
     for (const [acc, d] of impacts(o)) if (inc(acc)) delta[when] = (delta[when] || 0) + d;
@@ -630,7 +631,8 @@ function topbar() {
 function viewOversikt() {
   if (!S.accounts.length) return onboarding();
   const pts = forecast(UI.months);
-  const total = pts[0]?.v ?? 0;
+  // Saldoen i dag er berre det som faktisk er trekt eller godkjent (same som summen av kontoane)
+  const total = S.accounts.filter(a => !UI.hidden[a.id]).reduce((t, a) => t + (BAL[a.id] || 0), 0);
   let low = pts[0]; for (const p of pts) if (p.v < low.v) low = p;
   const endV = pts[pts.length - 1]?.v ?? 0;
   const pending = ALL.filter(o => o.status === "pending");
