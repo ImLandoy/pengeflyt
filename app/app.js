@@ -937,59 +937,261 @@ function viewPostar() {
 // Kva som har gått inn og ut kvar månad, og kva pengane går til.
 const monthKey = d => d.slice(0, 7);
 const monthName = (k, short) => { const [y, m] = k.split("-").map(Number); return (short ? MON_S : MONTHS)[m - 1] + (short ? "" : y !== P(TODAY).y ? " " + y : ""); };
-function statData(n) {
-  const cur = monthKey(TODAY), [cy, cm] = cur.split("-").map(Number);
-  // Start n-1 månader tilbake, men ikkje før appen vart teken i bruk. Manglar det månader, fyller vi på med dei som kjem.
-  const sm = monthKey(S.since || TODAY);
-  let start = new Date(cy, cm - n, 1);
-  const sd = new Date(Number(sm.slice(0, 4)), Number(sm.slice(5)) - 1, 1);
-  if (sd > start) start = sd;
-  const months = [];
-  for (let i = 0; i < n; i++) { const d = new Date(start.getFullYear(), start.getMonth() + i, 1); months.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`); }
-  const M = Object.fromEntries(months.map(k => [k, { k, inn: 0, ut: 0, innP: 0, utP: 0, spart: 0, cats: {}, list: [], catsP: {}, listP: [] }]));
-  const savingAcc = new Set(S.accounts.filter(a => a.type === "saving").map(a => a.id));
+const ymAdd = (k, n) => { const [y, m] = k.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const isFixed = o => o.e.freq !== "once" && !o.e.quick;
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+// Månadene i vald periode (aldri før appen vart teken i bruk), og like mange månader før, til samanlikning
+function stWindow(n) {
+  const cur = monthKey(TODAY), first = monthKey(S.since || TODAY);
+  const months = []; for (let i = n - 1; i >= 0; i--) { const k = ymAdd(cur, -i); if (k >= first) months.push(k); }
+  const prev = []; for (let i = 1; i <= months.length; i++) { const k = ymAdd(months[0], -i); if (k >= first) prev.unshift(k); }
+  return { months, prev: prev.length === months.length ? prev : [] };
+}
+// Summar per månad: det som faktisk er trekt/kome inn, og det som står att (planlagt)
+function stAgg(months) {
+  const M = Object.fromEntries(months.map(k => [k, { k, inn: 0, ut: 0, spar: 0, innP: 0, utP: 0, cats: {}, fixed: 0, once: 0, quick: 0, list: [] }]));
   for (const o of ALL) {
     if (o.status === "skipped") continue;
     const m = M[monthKey(o.eff)]; if (!m) continue;
     const real = o.done && o.eff <= TODAY;
     if (o.e.kind === "in") { if (real) m.inn += o.amt; else m.innP += o.amt; }
     else if (o.e.kind === "out") {
-      if (real) { m.ut += o.amt; m.cats[o.e.cat] = (m.cats[o.e.cat] || 0) + o.amt; m.list.push(o); } else { m.utP += o.amt; m.catsP[o.e.cat] = (m.catsP[o.e.cat] || 0) + o.amt; m.listP.push(o); }
-    } else if (real && savingAcc.has(o.to || o.e.to) && !savingAcc.has(o.acc)) m.spart += o.amt;
+      if (!real) { m.utP += o.amt; continue; }
+      m.ut += o.amt; m.cats[o.e.cat] = (m.cats[o.e.cat] || 0) + o.amt; m.list.push(o);
+      if (o.e.quick) m.quick += o.amt; else if (isFixed(o)) m.fixed += o.amt; else m.once += o.amt;
+    } else if (real) m.spar += savingDelta(o.e, o.amt);
   }
-  return months.map(k => M[k]);
+  const rows = months.map(k => M[k]);
+  const tot = { inn: 0, ut: 0, spar: 0, fixed: 0, once: 0, quick: 0, cats: {}, list: [] };
+  for (const r of rows) { for (const f of ["inn", "ut", "spar", "fixed", "once", "quick"]) tot[f] += r[f]; tot.list.push(...r.list); for (const [c, v] of Object.entries(r.cats)) tot.cats[c] = (tot.cats[c] || 0) + v; }
+  return { rows, tot };
 }
-function statBars(rows) {
-  const max = Math.max(1, ...rows.map(r => Math.max(r.inn + r.innP, r.ut + r.utP)));
-  const h = v => `${Math.max(0, v / max * 100)}%`;
-  return `<div class="stbars" role="group" aria-label="Inn og ut per månad">${rows.map(r => {
-    const sel = UI.stMonth === r.k;
-    const tip = `${monthName(r.k)}: inn ${kr(r.inn)}${r.innP ? ` (+ ${kr(r.innP)} planlagt)` : ""}, ut ${kr(r.ut)}${r.utP ? ` (+ ${kr(r.utP)} planlagt)` : ""}`;
-    return `<button class="stcol${sel ? " sel" : ""}" data-a="st-month" data-v="${r.k}" aria-pressed="${sel}" aria-label="${esc(tip)}" title="${esc(tip)}">
-      <span class="stpair">
-        <span class="stbar in" style="height:${h(r.inn + r.innP)}"><i style="height:${r.inn + r.innP ? r.innP / (r.inn + r.innP) * 100 : 0}%"></i></span>
-        <span class="stbar out" style="height:${h(r.ut + r.utP)}"><i style="height:${r.ut + r.utP ? r.utP / (r.ut + r.utP) * 100 : 0}%"></i></span>
-      </span><span class="stm">${monthName(r.k, true)}</span></button>`;
-  }).join("")}</div>`;
+const spark = (vals, col) => {
+  if (vals.length < 2) return "";
+  const W = 96, H = 26, mn = Math.min(...vals), mx = Math.max(...vals), r = mx - mn || 1;
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1) * W).toFixed(1)},${(H - 3 - (v - mn) / r * (H - 6)).toFixed(1)}`);
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.join(" ")}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/><circle cx="${pts[pts.length - 1].split(",")[0]}" cy="${pts[pts.length - 1].split(",")[1]}" r="2.5" fill="${col}"/></svg>`;
+};
+function deltaChip(v, pv, upIsGood, money) {
+  if (pv == null || (!pv && !v)) return "";
+  if (!pv) return `<span class="dchip">ny</span>`;
+  const d = v - pv, pct = Math.round(d / Math.abs(pv) * 100);
+  if (Math.abs(pct) < 1) return `<span class="dchip">som før</span>`;
+  const good = (d > 0) === upIsGood;
+  return `<span class="dchip ${good ? "up" : "down"}">${d > 0 ? "▲" : "▼"} ${money ? kr(Math.abs(d)) : Math.abs(pct) + " %"}</span>`;
 }
-function statDonut(cats, total) {
-  if (!total) return `<div class="empty">Ingen utgifter i denne perioden enno.</div>`;
-  let list = Object.entries(cats).map(([id, v]) => ({ id, v, c: CAT_BY_ID[id] || CAT_BY_ID.anna })).sort((a, b) => b.v - a.v);
-  UI.stRest = []; if (list.length > 7) { const rest = list.slice(6); UI.stRest = rest.map(x => x.id); list = list.slice(0, 6); list.push({ id: "_rest", v: rest.reduce((t, x) => t + x.v, 0), c: { name: `Anna (${rest.length} kategoriar)`, color: "#9aa1b5" }, n: rest.length }); }
-  const R = 42, C = 2 * Math.PI * R, gap = list.length > 1 ? 1.2 : 0;
-  let off = 0;
-  const segs = list.map(x => {
-    const len = x.v / total * C, d = Math.max(0.01, len - gap);
-    const s = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="${x.c.color}" stroke-width="16" stroke-dasharray="${d} ${C - d}" stroke-dashoffset="${-off}" transform="rotate(-90 60 60)" data-a="st-cat" data-v="${x.id}" style="cursor:pointer"><title>${esc(x.c.name)}: ${Math.round(x.v / total * 100)} % · ${kr(x.v)}</title></circle>`;
-    off += len; return s;
-  }).join("");
-  const pct = v => { const p = v / total * 100; return p < 1 ? "<1 %" : Math.round(p) + " %"; };
-  return `<div class="stdonut">
-    <svg viewBox="0 0 120 120" role="img" aria-label="Fordeling av utgifter">${segs}
-      <text x="60" y="56" text-anchor="middle" class="dl">Totalt ut</text><text x="60" y="72" text-anchor="middle" class="dv">${kr(total)}</text></svg>
-    <div class="stleg">${list.map(x => `<button class="lr" data-a="st-cat" data-v="${x.id}" aria-label="Sjå alle trekk i ${esc(x.c.name)}">${x.id === "_rest" ? `<span class="sw" style="background:${x.c.color}"></span>` : icon(x.c, "sm")}<span class="ln">${esc(x.c.name)}</span><b class="num">${pct(x.v)}</b><span class="num lv">${kr(x.v)}</span><span class="chev" aria-hidden="true">›</span></button>`).join("")}</div>
+function stKpis(t, pt, rows) {
+  const att = t.inn - t.ut, rate = t.inn > 0 ? Math.round(att / t.inn * 100) : null;
+  const tile = (lab, v, pv, up, series, col, sub, cls = "") => `<div class="kpi ${cls}"><span class="kl">${lab}</span><b class="num">${kr(v)}</b>
+    <div class="kf">${pt ? deltaChip(v, pv, up) : ""}${spark(series, col)}</div>${sub ? `<small>${sub}</small>` : ""}</div>`;
+  return `<div class="kpis">
+    ${tile("Inn", t.inn, pt?.inn, true, rows.map(r => r.inn), "var(--good)")}
+    ${tile("Ut", t.ut, pt?.ut, false, rows.map(r => r.ut), "var(--bad)")}
+    ${tile("Til overs", att, pt ? pt.inn - pt.ut : null, true, rows.map(r => r.inn - r.ut), "var(--accent)", rate == null ? "" : rate >= 0 ? `Du sat att <b>${rate} %</b> av inntekta` : `Du brukte <b>${-rate} %</b> meir enn du tente`, "hl")}
+    ${tile("Sett av til sparing", t.spar, pt?.spar, true, rows.map(r => r.spar), "var(--accent)", "overført til sparekontoar")}
   </div>`;
 }
+// Inn opp, ut ned, og ei linje for det som er att kvar månad. Same skala begge vegar.
+function stFlow(rows) {
+  const mx = Math.max(1, ...rows.map(r => Math.max(r.inn + r.innP, r.ut + r.utP)));
+  const n = rows.length, cur = monthKey(TODAY), pc = v => Math.max(0, v / mx * 100);
+  const pts = rows.map((r, i) => { const net = r.inn + r.innP - r.ut - r.utP; return [(i + .5) / n * 100, 50 - Math.max(-mx, Math.min(mx, net)) / mx * 50, net]; });
+  const cols = rows.map((r, i) => {
+    const fut = r.k > cur, sel = UI.stMonth === r.k, net = pts[i][2];
+    const tip = `${cap(monthName(r.k))}${fut ? " (planlagt)" : ""}\nInn ${kr(r.inn + r.innP)}${r.innP && !fut ? ` (${kr(r.innP)} kjem)` : ""}\nUt ${kr(r.ut + r.utP)}${r.utP && !fut ? ` (${kr(r.utP)} står att)` : ""}\nTil overs ${kr(net)}`;
+    return `<button class="fcol${sel ? " sel" : ""}${fut ? " fut" : ""}" ${fut ? "tabindex=\"-1\"" : `data-a="st-month" data-v="${r.k}"`} data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\n/g, ", "))}">
+      <span class="fh up"><span class="stk" style="height:${pc(r.inn + r.innP)}%"><i class="fb in p" style="flex:${r.innP}"></i><i class="fb in" style="flex:${r.inn}"></i></span></span>
+      <span class="fh dn"><span class="stk" style="height:${pc(r.ut + r.utP)}%"><i class="fb out" style="flex:${r.ut}"></i><i class="fb out p" style="flex:${r.utP}"></i></span></span>
+      <span class="fm${r.k === cur ? " now" : ""}">${monthName(r.k, true)}</span></button>`;
+  }).join("");
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(2)},${p[1].toFixed(2)}`).join("");
+  return `<div class="flow2">
+    <span class="fax top">+ ${kr(mx)}</span><span class="fax bot">− ${kr(mx)}</span>
+    <div class="fplot"><span class="fzero"></span>
+      <div class="fcols">${cols}</div>
+      <div class="fnetbox">${n > 1 ? `<svg class="fnet" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="${line}" vector-effect="non-scaling-stroke"/></svg>` : ""}
+      ${pts.map(p => `<i class="fnetd" style="left:${p[0]}%;top:${p[1]}%"></i>`).join("")}</div>
+    </div></div>`;
+}
+function stDonut(cats, total, prevCats) {
+  if (!total) return `<div class="empty">Ingen utgifter i perioden enno.</div>`;
+  let list = Object.entries(cats).map(([id, v]) => ({ id, v, c: CAT_BY_ID[id] || CAT_BY_ID.anna })).sort((a, b) => b.v - a.v);
+  UI.stRest = [];
+  if (list.length > 7) { const rest = list.slice(6); UI.stRest = rest.map(x => x.id); list = list.slice(0, 6); list.push({ id: "_rest", v: rest.reduce((t, x) => t + x.v, 0), c: { name: `Andre (${rest.length})`, color: "#9aa1b5" }, rest }); }
+  const R = 44, C = 2 * Math.PI * R, gap = list.length > 1 ? 1.4 : 0;
+  let off = 0;
+  const segs = list.map(x => {
+    const len = x.v / total * C, d = Math.max(.01, len - gap);
+    const s = `<circle class="dseg" cx="60" cy="60" r="${R}" fill="none" stroke="${x.c.color}" stroke-width="18" stroke-dasharray="${d} ${C - d}" stroke-dashoffset="${-off}" transform="rotate(-90 60 60)" data-a="st-cat" data-v="${x.id}" data-tip="${esc(`${x.c.name}\n${kr(x.v)} · ${Math.round(x.v / total * 100)} %`)}"/>`;
+    off += len; return s;
+  }).join("");
+  const top = list[0], pct = v => { const p = v / total * 100; return p < 1 ? "<1 %" : Math.round(p) + " %"; };
+  const pv = id => id === "_rest" ? (prevCats ? UI.stRest.reduce((t, c) => t + (prevCats[c] || 0), 0) : null) : prevCats ? prevCats[id] || 0 : null;
+  return `<div class="sdonut">
+    <div class="dwrap"><svg viewBox="0 0 120 120" role="img" aria-label="Fordeling av utgifter">${segs}</svg>
+      <div class="dcenter"><span>Mest på</span><b>${esc(top.c.name)}</b><em>${pct(top.v)}</em></div></div>
+    <div class="dleg">${list.map(x => `<button class="dl" data-a="st-cat" data-v="${x.id}">
+      ${x.id === "_rest" ? `<span class="sw2" style="background:${x.c.color}"></span>` : icon(x.c, "sm")}
+      <span class="dn"><span class="t">${esc(x.c.name)}</span><span class="bar"><i style="width:${x.v / list[0].v * 100}%;background:${x.c.color}"></i></span></span>
+      <span class="dv"><b class="num">${kr(x.v)}</b><span>${pct(x.v)}${prevCats ? " " + deltaChip(x.v, pv(x.id), false, true) : ""}</span></span></button>`).join("")}</div>
+  </div>`;
+}
+// Kumulativt forbruk gjennom månaden, mot førre månad
+function stPace() {
+  const cur = monthKey(TODAY), prev = ymAdd(cur, -1), first = monthKey(S.since || TODAY);
+  const [cy, cm] = cur.split("-").map(Number), [py, pm] = prev.split("-").map(Number);
+  const dc = dim(cy, cm), dp = dim(py, pm), today = P(TODAY).d, hasPrev = prev >= first;
+  const a = new Array(dc + 1).fill(0), plan = new Array(dc + 1).fill(0), b = new Array(dp + 1).fill(0);
+  for (const o of ALL) {
+    if (o.e.kind !== "out" || o.status === "skipped") continue;
+    const k = monthKey(o.eff), d = P(o.eff).d, real = o.done && o.eff <= TODAY;
+    if (k === cur) { if (real) a[d] += o.amt; else plan[d] += o.amt; }
+    else if (k === prev && real) b[d] += o.amt;
+  }
+  for (let i = 1; i <= dc; i++) { a[i] += a[i - 1]; plan[i] += plan[i - 1]; }
+  for (let i = 1; i <= dp; i++) b[i] += b[i - 1];
+  const proj = i => a[Math.min(i, today)] + plan[i] - plan[today];
+  const days = Math.max(dc, hasPrev ? dp : 0), mx = Math.max(1, proj(dc), hasPrev ? b[dp] : 0) * 1.08;
+  const x = d => (d - 1) / (days - 1) * 100, y = v => 100 - v / mx * 100;
+  const path = (arr, from, to) => { let s = ""; for (let d = from; d <= to; d++) s += `${d === from ? "M" : "L"}${x(d).toFixed(2)},${y(arr(d)).toFixed(2)}`; return s; };
+  const hits = Array.from({ length: days }, (_, i) => { const d = i + 1;
+    const tip = `${d}. ${MON_S[cm - 1]}\n${d <= today ? `Brukt ${kr(a[Math.min(d, dc)])}` : d <= dc ? `Venta ${kr(proj(d))}` : ""}${hasPrev && d <= dp ? `\nSame dag i ${MONTHS[pm - 1]}: ${kr(b[d])}` : ""}`;
+    return `<i class="phit" data-tip="${esc(tip)}"></i>`; }).join("");
+  const diff = hasPrev ? a[today] - b[Math.min(today, dp)] : null;
+  return { svg: `<div class="pace2"><div class="pplot">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        ${hasPrev ? `<path class="pprev" d="${path(d => b[d], 1, dp)}" vector-effect="non-scaling-stroke"/>` : ""}
+        ${today < dc ? `<path class="pproj" d="${path(proj, today, dc)}" vector-effect="non-scaling-stroke"/>` : ""}
+        <path class="pnow" d="${path(d => a[d], 1, today)}" vector-effect="non-scaling-stroke"/></svg>
+      <i class="pdot" style="left:${x(today)}%;top:${y(a[today])}%"></i>
+      <div class="phits" style="grid-template-columns:repeat(${days},1fr)">${hits}</div></div>
+      <div class="pax"><span>1.</span><span>15.</span><span>${days}.</span></div></div>`,
+    now: a[today], diff, prevName: MONTHS[pm - 1], end: proj(dc), hasPrev };
+}
+// Kvardagsforbruk (utan faste rekningar) dag for dag dei siste 12 vekene
+function stRhythm() {
+  const end = addDays(TODAY, 6 - dow(TODAY)), start = addDays(end, -83), since = S.since || TODAY;
+  const by = {};
+  for (const o of ALL) if (o.e.kind === "out" && o.done && o.status !== "skipped" && o.eff <= TODAY && o.eff >= start && !isFixed(o)) by[o.eff] = (by[o.eff] || 0) + o.amt;
+  const vals = Object.values(by).filter(v => v > 0).sort((a, b) => a - b);
+  const q = f => vals.length ? vals[Math.min(vals.length - 1, Math.floor(vals.length * f))] : 0;
+  const th = [q(.25), q(.5), q(.8)];
+  const lvl = v => !v ? 0 : v <= th[0] ? 1 : v <= th[1] ? 2 : v <= th[2] ? 3 : 4;
+  const wsum = new Array(7).fill(0), wn = new Array(7).fill(0);
+  let cells = "", zero = 0, counted = 0;
+  for (let i = 0; i < 84; i++) {
+    const d = addDays(start, i), na = d > TODAY || d < since, v = by[d] || 0, w = Math.floor(i / 7), r = i % 7;
+    if (!na) { wsum[r] += v; wn[r]++; counted++; if (!v) zero++; }
+    cells += `<i class="hc l${na ? "x" : lvl(v)}" style="grid-column:${w + 2};grid-row:${r + 1}" data-tip="${esc(`${cap(DOW[r])} ${fmtDate(d)}\n${na ? (d > TODAY ? "Har ikkje kome enno" : "Før du tok i bruk appen") : v ? kr(v) : "Ingen kjøp"}`)}"></i>`;
+  }
+  const avg = wsum.map((s, i) => wn[i] ? s / wn[i] : 0), amx = Math.max(1, ...avg), best = avg.indexOf(Math.max(...avg));
+  const lab = ["må", "", "on", "", "fr", "", "su"].map((t, r) => `<span class="hl" style="grid-column:1;grid-row:${r + 1}">${t}</span>`).join("");
+  return { html: `<div class="heat">${lab}${cells}</div>
+    <div class="hleg"><span>Lite</span>${[0, 1, 2, 3, 4].map(l => `<i class="hc l${l}"></i>`).join("")}<span>Mykje</span></div>
+    <div class="wdays">${avg.map((v, i) => `<div class="wd${i === best && v ? " top" : ""}" data-tip="${esc(`Snitt på ${DOW[i]}ar: ${kr(v)}`)}"><span class="wb"><i style="height:${v / amx * 100}%"></i></span><span>${DOW[i].slice(0, 2)}</span></div>`).join("")}</div>`,
+    best: avg[best] ? DOW[best] : null, zero, counted };
+}
+function stSplit(t) {
+  const tot = t.fixed + t.once + t.quick; if (!tot) return `<div class="empty">Ingen utgifter enno.</div>`;
+  const parts = [["fixed", "Faste rekningar", t.fixed, "Det som går kvar månad eller fast"], ["once", "Eingongskjøp", t.once, "Postar som berre skjer éin gong"], ["quick", "Småkjøp", t.quick, "Lagt inn med Smått-knappen"]];
+  return `<div class="split">${parts.filter(p => p[2]).map(p => `<i class="sp ${p[0]}" style="flex:${p[2]}" data-tip="${esc(`${p[1]}\n${kr(p[2])} · ${Math.round(p[2] / tot * 100)} %`)}"></i>`).join("")}</div>
+    <div class="splitleg">${parts.map(p => `<div><span class="sw3 ${p[0]}"></span><span class="t">${p[1]}</span><b class="num">${kr(p[2])}</b><span class="p">${Math.round(p[2] / tot * 100)} %</span></div>`).join("")}</div>`;
+}
+function stInsights(t, pt, label, pace, rh) {
+  const out = [], ic = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+  const I = { up: ic('<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>'), down: ic('<path d="M3 7l6 6 4-4 8 8M15 17h6v-6"/>'), bolt: ic('<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>'), cal: ic('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'), star: ic('<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>'), leaf: ic('<path d="M5 19c0-9 6-14 15-14 0 9-5 15-14 15zM5 19l7-7"/>') };
+  const cats = Object.entries(t.cats).sort((a, b) => b[1] - a[1]);
+  if (cats.length && t.ut) { const c = CAT_BY_ID[cats[0][0]] || CAT_BY_ID.anna; out.push([icon(c, "sm"), `<b>${esc(c.name)}</b> er den største posten med ${Math.round(cats[0][1] / t.ut * 100)} % av utgiftene (${kr(cats[0][1])}).`]); }
+  if (pt) {
+    let best = null; for (const [id, v] of Object.entries(t.cats)) { const d = v - (pt.cats[id] || 0); if (!best || Math.abs(d) > Math.abs(best.d)) best = { id, d }; }
+    if (best && Math.abs(best.d) >= 100) { const c = CAT_BY_ID[best.id] || CAT_BY_ID.anna; out.push([best.d > 0 ? I.up : I.down, `<b>${esc(c.name)}</b> har ${best.d > 0 ? "auka" : "gått ned"} med ${kr(Math.abs(best.d))} samanlikna med perioden før.`]); }
+  }
+  if (pace.hasPrev && pace.diff != null) out.push([pace.diff > 0 ? I.up : I.down, `Så langt i ${MONTHS[P(TODAY).m - 1]} har du brukt <b>${kr(pace.now)}</b>. Det er ${kr(Math.abs(pace.diff))} ${pace.diff > 0 ? "meir" : "mindre"} enn same tid i ${pace.prevName}.`]);
+  else out.push([I.cal, `Så langt i ${MONTHS[P(TODAY).m - 1]} har du brukt <b>${kr(pace.now)}</b>. Med det som står att, endar månaden på om lag ${kr(pace.end)}.`]);
+  const q = t.list.filter(o => o.e.quick);
+  if (q.length) out.push([I.bolt, `<b>${q.length} småkjøp</b> på til saman ${kr(t.quick)}, i snitt ${kr(t.quick / q.length)} per kjøp.`]);
+  if (rh.best) out.push([I.star, `Du brukar mest på <b>${rh.best}ar</b> når faste rekningar ikkje er med.`]);
+  if (rh.counted >= 7) out.push([I.leaf, `<b>${rh.zero} av ${rh.counted} dagar</b> utan småkjøp eller eingongskjøp dei siste vekene.`]);
+  const big = t.list.filter(o => !isFixed(o)).sort((a, b) => b.amt - a.amt)[0];
+  if (big) out.push([icon(CAT_BY_ID[big.e.cat] || CAT_BY_ID.anna, "sm"), `Største enkeltkjøp (${label.replace(/^i /, "")}): <b>${esc(big.e.name)}</b> til ${kr(big.amt)} (${fmtDate(big.eff)}).`]);
+  return `<div class="insights">${out.slice(0, 6).map(([i, t]) => `<div class="ins"><span class="ii">${i}</span><p>${t}</p></div>`).join("")}</div>`;
+}
+function viewStatistikk() {
+  const n = UI.stRange || 6;
+  const { months, prev } = stWindow(n);
+  if (UI.stMonth && !months.includes(UI.stMonth)) UI.stMonth = null;
+  const sel = UI.stMonth ? [UI.stMonth] : months;
+  const prevSel = UI.stMonth ? (ymAdd(UI.stMonth, -1) >= monthKey(S.since || TODAY) ? [ymAdd(UI.stMonth, -1)] : []) : prev;
+  const cur = stAgg(sel), pr = prevSel.length ? stAgg(prevSel).tot : null;
+  const flowMonths = [...months, ymAdd(monthKey(TODAY), 1), ymAdd(monthKey(TODAY), 2)];
+  const flow = stAgg(flowMonths).rows;
+  const label = UI.stMonth ? `i ${monthName(UI.stMonth)}` : sel.length === 1 ? `i ${monthName(sel[0])}` : `${monthName(sel[0], true)}–${monthName(sel[sel.length - 1], true)}`;
+  const t = cur.tot;
+  UI.stLast = { list: t.list, label: UI.stMonth ? monthName(UI.stMonth) : label.replace(/^i /, ""), planned: false };
+  const pace = stPace(), rh = stRhythm();
+  const top = t.list.slice().sort((a, b) => b.amt - a.amt).slice(0, 5);
+  const cmp = prevSel.length ? (UI.stMonth ? `mot ${monthName(prevSel[0])}` : `mot dei ${prevSel.length} månadene før`) : "";
+  return `<div class="stpage">
+    <section class="card st-head">
+      <div><h2>Statistikk</h2><div class="per-sub">${UI.stMonth ? `Viser berre ${monthName(UI.stMonth)}` : `Faktiske tal ${label}`}${cmp ? ` · samanlikna ${cmp}` : ""}</div></div>
+      <div class="seg st-seg" role="group" aria-label="Periode">${[[1, "Denne mnd"], [3, "3 mnd"], [6, "6 mnd"], [12, "12 mnd"]].map(([m, l]) => `<button data-a="st-range" data-v="${m}" aria-pressed="${n === m && !UI.stMonth}">${l}</button>`).join("")}</div>
+      ${UI.stMonth ? `<button class="btn sm" data-a="st-month" data-v="">✕ Vis heile perioden</button>` : ""}
+    </section>
+    ${stKpis(t, pr, cur.rows)}
+    <div class="stgrid">
+      <section class="card full">
+        <div class="card-head"><h2>Pengeflyten månad for månad</h2><span class="sub">Trykk på ein månad</span></div>
+        <div class="flegend"><span><i class="sw in"></i>Inn</span><span><i class="sw out"></i>Ut</span><span><i class="sw net"></i>Til overs</span><span><i class="sw plan"></i>Planlagt</span></div>
+        ${stFlow(flow)}
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Kvar pengane går</h2><span class="sub">${esc(cap(label))}</span></div>
+        ${stDonut(t.cats, t.ut, pr ? pr.cats : null)}
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Verdt å vite</h2></div>
+        ${stInsights(t, pr, label, pace, rh)}
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Forbruket gjennom ${MONTHS[P(TODAY).m - 1]}</h2></div>
+        <div class="pkpi"><b class="num">${kr(pace.now)}</b><span>brukt så langt${pace.hasPrev ? ` · ${pace.diff > 0 ? "▲" : "▼"} ${kr(Math.abs(pace.diff))} mot ${pace.prevName}` : ""}</span></div>
+        ${pace.svg}
+        <div class="flegend"><span><i class="ln now"></i>${cap(MONTHS[P(TODAY).m - 1])}</span><span><i class="ln proj"></i>Venta resten av månaden</span>${pace.hasPrev ? `<span><i class="ln prev"></i>${cap(pace.prevName)}</span>` : ""}</div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Forbruksrytme</h2><span class="sub">Siste 12 veker</span></div>
+        <p class="hint" style="margin:-6px 0 12px">Småkjøp og eingongskjøp per dag. Faste rekningar er ikkje med.</p>
+        ${rh.html}
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Faste eller frie utgifter</h2><span class="sub">${esc(cap(label))}</span></div>
+        ${stSplit(t)}
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Største utgifter</h2><span class="sub">${esc(cap(label))}</span></div>
+        ${top.length ? `<div class="list">${top.map(o => occRow(o, { abs: true })).join("")}</div>` : `<div class="empty">Ingen utgifter enno.</div>`}
+      </section>
+    </div>
+  </div>`;
+}
+// Felles hjelpetekst når du peikar eller trykkjer på grafane
+(function stTips() {
+  let tip = null;
+  const show = (el, x, yy) => {
+    if (!tip) { tip = document.createElement("div"); tip.className = "sttip"; document.body.appendChild(tip); }
+    const [h, ...rest] = el.dataset.tip.split("\n");
+    tip.innerHTML = `<b>${esc(h)}</b>${rest.map(r => `<span>${esc(r)}</span>`).join("")}`;
+    tip.style.display = "block";
+    const w = tip.offsetWidth, hh = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + "px";
+    tip.style.top = (yy - hh - 14 < 8 ? yy + 18 : yy - hh - 14) + "px";
+  };
+  const hide = () => { if (tip) tip.style.display = "none"; };
+  document.addEventListener("pointermove", ev => { const el = ev.target.closest?.(".stpage [data-tip]"); if (el) show(el, ev.clientX, ev.clientY); else hide(); });
+  document.addEventListener("pointerdown", ev => { const el = ev.target.closest?.(".stpage [data-tip]"); if (el) show(el, ev.clientX, ev.clientY); else hide(); });
+  addEventListener("scroll", hide, { passive: true });
+})();
+
 function openStatCat(id) {
   const L = UI.stLast; if (!L) return;
   const ids = id === "_rest" ? UI.stRest || [] : [id];
@@ -1010,48 +1212,6 @@ function openStatCat(id) {
   </div>
   <div class="sheet-foot"><span class="grow"></span><button class="btn primary" data-a="close">Lukk</button></div>`, "catdetail");
 }
-function viewStatistikk() {
-  const n = UI.stRange || 6;
-  const rows = statData(n);
-  if (UI.stMonth && !rows.some(r => r.k === UI.stMonth)) UI.stMonth = null;
-  const pick = UI.stMonth ? rows.filter(r => r.k === UI.stMonth) : rows;
-  let cats = {}, ut = 0, inn = 0, spart = 0, utP = 0, innP = 0, list = [];
-  for (const r of pick) { ut += r.ut; inn += r.inn; utP += r.utP; innP += r.innP; spart += r.spart; list.push(...r.list); for (const [k, v] of Object.entries(r.cats)) cats[k] = (cats[k] || 0) + v; }
-  // Ein månad som ikkje har starta: vis det som er planlagt i staden
-  const planned = !ut && utP > 0;
-  const dCats = planned ? {} : cats, dList = planned ? [] : list;
-  if (planned) for (const r of pick) { dList.push(...r.listP); for (const [k, v] of Object.entries(r.catsP)) dCats[k] = (dCats[k] || 0) + v; }
-  // Snitt: berre heile månader som er ferdige (ikkje inneverande)
-  const full = rows.filter(r => r.k < monthKey(TODAY) && (r.inn || r.ut));
-  const avg = f => full.length ? full.reduce((t, r) => t + f(r), 0) / full.length : 0;
-  const label = UI.stMonth ? monthName(UI.stMonth) : `${monthName(rows[0].k, true)} – ${monthName(rows[rows.length - 1].k, true)}`;
-  UI.stLast = { list: dList, label, planned };
-  const top = dList.slice().sort((a, b) => b.amt - a.amt).slice(0, 5);
-  const quick = list.filter(o => o.e.quick), quickSum = quick.reduce((t, o) => t + o.amt, 0);
-  const tile = (l, v, cls = "", sub = "") => `<div class="sttile ${cls}"><span>${l}</span><b class="num">${kr(v)}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
-  return `<section class="card">
-      <div class="card-head"><h2>Inn og ut per månad</h2>
-        <div class="seg-light st-seg" role="group" aria-label="Periode" style="margin-left:auto">${[6, 12].map(m => `<button data-a="st-range" data-v="${m}" aria-pressed="${n === m}">${m} mnd</button>`).join("")}</div></div>
-      <div class="stlegend"><span><i class="sw in"></i>Inn</span><span><i class="sw out"></i>Ut</span><span><i class="sw plan"></i>Planlagt, ikkje trekt enno</span></div>
-      ${statBars(rows)}
-      <p class="hint" style="margin:8px 0 0">Trykk på ein månad for å sjå han åleine. ${UI.stMonth ? `<button class="btn ghost sm" data-a="st-month" data-v="">Vis alle månadene</button>` : ""}</p>
-      <div class="sttiles">
-        ${tile(`Inn · ${label}`, inn, "in", innP ? `+ ${kr(innP)} som ikkje har kome enno` : "")}${tile(`Ut · ${label}`, ut, "out", utP ? `+ ${kr(utP)} som ikkje er trekt enno` : "")}${tile("Til overs så langt", inn - ut, inn - ut < 0 ? "out" : "in", innP || utP ? `${kr(inn + innP - ut - utP)} når alt planlagt er med` : "")}${spart ? tile("Sett av til sparing", spart, "", "overført til sparekonto") : ""}
-      </div>
-      ${full.length >= 2 && !UI.stMonth ? `<p class="hint" style="margin:10px 0 0">Snitt per heile månad: inn <b>${kr(avg(r => r.inn))}</b>, ut <b>${kr(avg(r => r.ut))}</b>.</p>` : ""}
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>Kva pengane går til</h2><span class="sub">${esc(label[0].toUpperCase() + label.slice(1))}</span></div>
-      <p class="hint" style="margin:-6px 0 10px">${planned ? "Ingenting er trekt enno, så dette er det som er planlagt." : "Berre det som faktisk er trekt eller betalt."}</p>
-      ${statDonut(dCats, planned ? utP : ut)}
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>Største utgifter</h2><span class="sub">${esc(label)}</span></div>
-      ${top.length ? `<div class="list">${top.map(o => occRow(o)).join("")}</div>` : `<div class="empty">Ingen utgifter enno.</div>`}
-      ${quick.length ? `<p class="hint" style="margin:10px 0 0">Småkjøp: <b>${quick.length}</b> kjøp for til saman <b>${kr(quickSum)}</b>.</p>` : ""}
-    </section>`;
-}
-
 function viewKontoar() {
   return `<div class="accounts">${S.accounts.map(a => {
     const nx = ALL.find(o => o.date > TODAY && o.status !== "skipped" && (o.acc === a.id || o.e.to === a.id));
