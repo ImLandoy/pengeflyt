@@ -900,7 +900,7 @@ svg.flow, svg.pace { width: 100%; height: auto; display: block; overflow: visibl
 .fplot .fzero { position: absolute; left: 0; right: 0; top: calc((100% - 24px) / 2); height: 1.5px; background: var(--line); }
 .fcols { position: absolute; inset: 0; display: flex; }
 .fcol { flex: 1; min-width: 0; display: grid; grid-template-rows: 1fr 1fr 24px; border: 0; background: none; padding: 0 2px; border-radius: 12px; font: inherit; color: inherit; cursor: pointer; }
-.fcol.fut { cursor: default; } .fcol:not(.fut):hover, .fcol.sel { background: var(--accent-soft); }
+.fcol:hover, .fcol.sel { background: var(--accent-soft); }
 .fh { display: flex; flex-direction: column; align-items: center; }
 .fh.up { justify-content: flex-end; padding-bottom: 1px; } .fh.dn { justify-content: flex-start; padding-top: 2px; }
 .stk { display: flex; flex-direction: column; width: min(34px, 52%); overflow: hidden; }
@@ -925,3 +925,16 @@ svg.flow, svg.pace { width: 100%; height: auto; display: block; overflow: visibl
 .pax { display: flex; justify-content: space-between; font-size: .72rem; color: var(--muted); }
 .st-seg button { white-space: nowrap; }
 @media (max-width: 560px) { .st-head .seg { margin-left: 0; width: 100%; } .st-head .seg button { flex: 1; padding-left: 4px; padding-right: 4px; font-size: .85rem; } }
+/* Statistikk: periodeveljar */
+.st-head2 { display: grid; gap: 14px; justify-items: center; text-align: center; }
+.st-modes { width: min(100%, 420px); } .st-modes button { flex: 1; }
+.st-nav { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; width: min(100%, 560px); }
+.st-nav .iconbtn { width: 46px; height: 46px; font-size: 1.6rem; line-height: 1; }
+.st-nav .iconbtn:disabled { opacity: .3; cursor: default; }
+.st-now { display: grid; gap: 2px; justify-items: center; min-width: 0; }
+.st-now h2 { margin: 0; font: 700 clamp(1.35rem, 4.5vw, 1.9rem)/1.15 var(--display); letter-spacing: -.02em; }
+.st-rel { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.st-rel.cur { color: var(--accent); }
+.st-span { font-size: .82rem; color: var(--muted); }
+.st-opts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; }
+.st-opts .seg button { white-space: nowrap; }

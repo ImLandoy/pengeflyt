@@ -285,7 +285,8 @@ function occRow(o, opt = {}) {
 const LOGO = `<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="var(--accent)"/><path d="M8 27c5 0 6-11 12-11s6 7 12 4" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><circle cx="32" cy="20" r="3" fill="#fff"/></svg>`;
 
 /* ================= Budsjettperiode: kalendermånad eller lønningsperiode */
-const cyc = () => S.cycle || { type: "month" };
+let STC = null; // når statistikken har eige periodeval, gjeld det berre medan statistikken blir rekna ut
+const cyc = () => STC || S.cycle || { type: "month" };
 function payDate(y, m) {
   const c = cyc(); let d = iso(y, m, Math.min(c.day || 1, dim(y, m)));
   if (c.weekend) { const w = dow(d); if (w === 5) d = addDays(d, -1); else if (w === 6) d = addDays(d, -2); }
@@ -939,21 +940,37 @@ const monthKey = d => d.slice(0, 7);
 const monthName = (k, short) => { const [y, m] = k.split("-").map(Number); return (short ? MON_S : MONTHS)[m - 1] + (short ? "" : y !== P(TODAY).y ? " " + y : ""); };
 const ymAdd = (k, n) => { const [y, m] = k.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
 const isFixed = o => o.e.freq !== "once" && !o.e.quick;
+/* Statistikken følgjer same periode som framsida: kalendermånad eller lønningsperiode.
+   Ein periode har nøkkelen = første dato i perioden. */
+const isPay = () => cyc().type === "pay";
+const perKey = d => periodFor(d).start;
+const perAdd = (k, n) => { for (; n > 0; n--) k = addDays(periodFor(k).end, 1); for (; n < 0; n++) k = periodFor(addDays(k, -1)).start; return k; };
+const perName = (k, short) => !isPay() ? monthName(monthKey(k), short) : short ? fmtDate(k) : `${fmtDate(k)} – ${fmtDate(periodFor(k).end)}`;
+const perWord = (n, def) => isPay() ? (def ? "perioden" : n === 1 ? "periode" : "periodar") : (def ? "månaden" : n === 1 ? "månad" : "månader");
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 // Månadene i vald periode (aldri før appen vart teken i bruk), og like mange månader før, til samanlikning
-function stWindow(n) {
-  const cur = monthKey(TODAY), first = monthKey(S.since || TODAY);
-  const months = []; for (let i = n - 1; i >= 0; i--) { const k = ymAdd(cur, -i); if (k >= first) months.push(k); }
-  const prev = []; for (let i = 1; i <= months.length; i++) { const k = ymAdd(months[0], -i); if (k >= first) prev.unshift(k); }
+// Statistikken sitt eige val: kalendermånad eller lønningsperiode (påverkar ikkje framsida)
+function stCfg() {
+  const mode = UI.stMode || (S.cycle?.type === "pay" ? "pay" : "month");
+  if (mode !== "pay") return { type: "month" };
+  return { type: "pay", day: S.cycle?.day || guessPayday()?.day || 20, weekend: S.cycle?.weekend ?? true };
+}
+function withStats(fn) { const old = STC; STC = stCfg(); try { return fn(); } finally { STC = old; } }
+function stWindow(n, anchor) {
+  const cur = anchor, first = perKey(S.since || TODAY);
+  const months = []; for (let i = n - 1; i >= 0; i--) { const k = perAdd(cur, -i); if (k >= first) months.push(k); }
+  const prev = []; for (let i = 1; i <= months.length; i++) { const k = perAdd(months[0], -i); if (k >= first) prev.unshift(k); }
   return { months, prev: prev.length === months.length ? prev : [] };
 }
 // Summar per månad: det som faktisk er trekt/kome inn, og det som står att (planlagt)
 function stAgg(months) {
   const M = Object.fromEntries(months.map(k => [k, { k, inn: 0, ut: 0, spar: 0, innP: 0, utP: 0, cats: {}, fixed: 0, once: 0, quick: 0, list: [] }]));
+  const lo = months[0], hi = months.length ? periodFor(months[months.length - 1]).end : "";
   for (const o of ALL) {
-    if (o.status === "skipped") continue;
-    const m = M[monthKey(o.eff)]; if (!m) continue;
-    const real = o.done && o.eff <= TODAY;
+    if (o.status === "skipped" || o.eff < lo || o.eff > hi) continue;
+    const m = M[perKey(o.eff)]; if (!m) continue;
+    // Ein periode som ikkje har starta enno: vis det som er planlagt
+    const real = (o.done && o.eff <= TODAY) || m.k > TODAY;
     if (o.e.kind === "in") { if (real) m.inn += o.amt; else m.innP += o.amt; }
     else if (o.e.kind === "out") {
       if (!real) { m.utP += o.amt; continue; }
@@ -992,17 +1009,17 @@ function stKpis(t, pt, rows) {
   </div>`;
 }
 // Inn opp, ut ned, og ei linje for det som er att kvar månad. Same skala begge vegar.
-function stFlow(rows) {
+function stFlow(rows, selSet) {
   const mx = Math.max(1, ...rows.map(r => Math.max(r.inn + r.innP, r.ut + r.utP)));
-  const n = rows.length, cur = monthKey(TODAY), pc = v => Math.max(0, v / mx * 100);
+  const n = rows.length, cur = perKey(TODAY), pc = v => Math.max(0, v / mx * 100);
   const pts = rows.map((r, i) => { const net = r.inn + r.innP - r.ut - r.utP; return [(i + .5) / n * 100, 50 - Math.max(-mx, Math.min(mx, net)) / mx * 50, net]; });
   const cols = rows.map((r, i) => {
-    const fut = r.k > cur, sel = UI.stMonth === r.k, net = pts[i][2];
-    const tip = `${cap(monthName(r.k))}${fut ? " (planlagt)" : ""}\nInn ${kr(r.inn + r.innP)}${r.innP && !fut ? ` (${kr(r.innP)} kjem)` : ""}\nUt ${kr(r.ut + r.utP)}${r.utP && !fut ? ` (${kr(r.utP)} står att)` : ""}\nTil overs ${kr(net)}`;
-    return `<button class="fcol${sel ? " sel" : ""}${fut ? " fut" : ""}" ${fut ? "tabindex=\"-1\"" : `data-a="st-month" data-v="${r.k}"`} data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\n/g, ", "))}">
+    const fut = r.k > TODAY, sel = selSet.has(r.k), net = pts[i][2];
+    const tip = `${cap(perName(r.k))}${fut ? " (planlagt)" : ""}\nInn ${kr(r.inn + r.innP)}${r.innP && !fut ? ` (${kr(r.innP)} kjem)` : ""}\nUt ${kr(r.ut + r.utP)}${r.utP && !fut ? ` (${kr(r.utP)} står att)` : ""}\nTil overs ${kr(net)}`;
+    return `<button class="fcol${sel ? " sel" : ""}${fut ? " fut" : ""}" data-a="st-month" data-v="${r.k}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\n/g, ", "))}">
       <span class="fh up"><span class="stk" style="height:${pc(r.inn + r.innP)}%"><i class="fb in p" style="flex:${r.innP}"></i><i class="fb in" style="flex:${r.inn}"></i></span></span>
       <span class="fh dn"><span class="stk" style="height:${pc(r.ut + r.utP)}%"><i class="fb out" style="flex:${r.ut}"></i><i class="fb out p" style="flex:${r.utP}"></i></span></span>
-      <span class="fm${r.k === cur ? " now" : ""}">${monthName(r.k, true)}</span></button>`;
+      <span class="fm${r.k === cur ? " now" : ""}">${perName(r.k, true)}</span></button>`;
   }).join("");
   const line = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(2)},${p[1].toFixed(2)}`).join("");
   return `<div class="flow2">
@@ -1037,36 +1054,40 @@ function stDonut(cats, total, prevCats) {
   </div>`;
 }
 // Kumulativt forbruk gjennom månaden, mot førre månad
-function stPace() {
-  const cur = monthKey(TODAY), prev = ymAdd(cur, -1), first = monthKey(S.since || TODAY);
-  const [cy, cm] = cur.split("-").map(Number), [py, pm] = prev.split("-").map(Number);
-  const dc = dim(cy, cm), dp = dim(py, pm), today = P(TODAY).d, hasPrev = prev >= first;
+function stPace(anchor) {
+  const cp = periodFor(anchor), pp = periodFor(addDays(cp.start, -1)), first = perKey(S.since || TODAY);
+  const dc = diffDays(cp.start, cp.end) + 1, dp = diffDays(pp.start, pp.end) + 1, hasPrev = pp.start >= first && pp.start <= TODAY;
+  const tIdx = TODAY < cp.start ? 0 : TODAY > cp.end ? dc : diffDays(cp.start, TODAY) + 1;
   const a = new Array(dc + 1).fill(0), plan = new Array(dc + 1).fill(0), b = new Array(dp + 1).fill(0);
   for (const o of ALL) {
     if (o.e.kind !== "out" || o.status === "skipped") continue;
-    const k = monthKey(o.eff), d = P(o.eff).d, real = o.done && o.eff <= TODAY;
-    if (k === cur) { if (real) a[d] += o.amt; else plan[d] += o.amt; }
-    else if (k === prev && real) b[d] += o.amt;
+    const real = o.done && o.eff <= TODAY;
+    if (o.eff >= cp.start && o.eff <= cp.end) { const d = diffDays(cp.start, o.eff) + 1; if (real) a[d] += o.amt; else plan[d] += o.amt; }
+    else if (o.eff >= pp.start && o.eff <= pp.end && (real || pp.start > TODAY)) b[diffDays(pp.start, o.eff) + 1] += o.amt;
   }
   for (let i = 1; i <= dc; i++) { a[i] += a[i - 1]; plan[i] += plan[i - 1]; }
   for (let i = 1; i <= dp; i++) b[i] += b[i - 1];
-  const proj = i => a[Math.min(i, today)] + plan[i] - plan[today];
+  const proj = i => a[Math.min(i, tIdx)] + plan[i] - plan[tIdx];
   const days = Math.max(dc, hasPrev ? dp : 0), mx = Math.max(1, proj(dc), hasPrev ? b[dp] : 0) * 1.08;
-  const x = d => (d - 1) / (days - 1) * 100, y = v => 100 - v / mx * 100;
+  const x = d => (Math.max(d, 1) - 1) / (days - 1) * 100, y = v => 100 - v / mx * 100;
   const path = (arr, from, to) => { let s = ""; for (let d = from; d <= to; d++) s += `${d === from ? "M" : "L"}${x(d).toFixed(2)},${y(arr(d)).toFixed(2)}`; return s; };
-  const hits = Array.from({ length: days }, (_, i) => { const d = i + 1;
-    const tip = `${d}. ${MON_S[cm - 1]}\n${d <= today ? `Brukt ${kr(a[Math.min(d, dc)])}` : d <= dc ? `Venta ${kr(proj(d))}` : ""}${hasPrev && d <= dp ? `\nSame dag i ${MONTHS[pm - 1]}: ${kr(b[d])}` : ""}`;
+  const nm = k => isPay() ? `perioden ${perName(k)}` : MONTHS[P(k).m - 1];
+  const curName = nm(cp.start), prevName = isPay() ? "førre periode" : MONTHS[P(pp.start).m - 1];
+  const hits = Array.from({ length: days }, (_, i) => { const d = i + 1, date = addDays(cp.start, i);
+    const tip = `${fmtDate(date)}\n${d <= dc ? (d <= tIdx ? `Brukt ${kr(a[d])}` : `Venta ${kr(proj(d))}`) : ""}${hasPrev && d <= dp ? `\nSame dag i ${prevName}: ${kr(b[d])}` : ""}`;
     return `<i class="phit" data-tip="${esc(tip)}"></i>`; }).join("");
-  const diff = hasPrev ? a[today] - b[Math.min(today, dp)] : null;
+  const cmpIdx = Math.min(tIdx || dc, dp), now = tIdx ? a[tIdx] : 0;
+  const diff = hasPrev && tIdx ? now - b[cmpIdx] : null;
+  const ax = isPay() ? [fmtDate(cp.start), fmtDate(addDays(cp.start, Math.floor(days / 2))), fmtDate(addDays(cp.start, days - 1))] : ["1.", "15.", days + "."];
   return { svg: `<div class="pace2"><div class="pplot">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         ${hasPrev ? `<path class="pprev" d="${path(d => b[d], 1, dp)}" vector-effect="non-scaling-stroke"/>` : ""}
-        ${today < dc ? `<path class="pproj" d="${path(proj, today, dc)}" vector-effect="non-scaling-stroke"/>` : ""}
-        <path class="pnow" d="${path(d => a[d], 1, today)}" vector-effect="non-scaling-stroke"/></svg>
-      <i class="pdot" style="left:${x(today)}%;top:${y(a[today])}%"></i>
+        ${tIdx < dc ? `<path class="pproj" d="${path(proj, Math.max(tIdx, 1), dc)}" vector-effect="non-scaling-stroke"/>` : ""}
+        ${tIdx ? `<path class="pnow" d="${path(d => a[d], 1, tIdx)}" vector-effect="non-scaling-stroke"/>` : ""}</svg>
+      ${tIdx && tIdx < dc ? `<i class="pdot" style="left:${x(tIdx)}%;top:${y(a[tIdx])}%"></i>` : ""}
       <div class="phits" style="grid-template-columns:repeat(${days},1fr)">${hits}</div></div>
-      <div class="pax"><span>1.</span><span>15.</span><span>${days}.</span></div></div>`,
-    now: a[today], diff, prevName: MONTHS[pm - 1], end: proj(dc), hasPrev };
+      <div class="pax">${ax.map(t => `<span>${t}</span>`).join("")}</div></div>`,
+    now, diff, prevName, curName, end: proj(dc), hasPrev, state: tIdx === 0 ? "future" : tIdx >= dc ? "past" : "now" };
 }
 // Kvardagsforbruk (utan faste rekningar) dag for dag dei siste 12 vekene
 function stRhythm() {
@@ -1106,8 +1127,10 @@ function stInsights(t, pt, label, pace, rh) {
     let best = null; for (const [id, v] of Object.entries(t.cats)) { const d = v - (pt.cats[id] || 0); if (!best || Math.abs(d) > Math.abs(best.d)) best = { id, d }; }
     if (best && Math.abs(best.d) >= 100) { const c = CAT_BY_ID[best.id] || CAT_BY_ID.anna; out.push([best.d > 0 ? I.up : I.down, `<b>${esc(c.name)}</b> har ${best.d > 0 ? "auka" : "gått ned"} med ${kr(Math.abs(best.d))} samanlikna med perioden før.`]); }
   }
-  if (pace.hasPrev && pace.diff != null) out.push([pace.diff > 0 ? I.up : I.down, `Så langt i ${MONTHS[P(TODAY).m - 1]} har du brukt <b>${kr(pace.now)}</b>. Det er ${kr(Math.abs(pace.diff))} ${pace.diff > 0 ? "meir" : "mindre"} enn same tid i ${pace.prevName}.`]);
-  else out.push([I.cal, `Så langt i ${MONTHS[P(TODAY).m - 1]} har du brukt <b>${kr(pace.now)}</b>. Med det som står att, endar månaden på om lag ${kr(pace.end)}.`]);
+  if (pace.state === "future") out.push([I.cal, `Planlagt for ${pace.curName}: <b>${kr(pace.end)}</b> i utgifter.`]);
+  else if (pace.state === "past") out.push([pace.diff > 0 ? I.up : I.down, `I ${pace.curName} brukte du <b>${kr(pace.now)}</b>${pace.diff != null ? `, ${kr(Math.abs(pace.diff))} ${pace.diff > 0 ? "meir" : "mindre"} enn i ${pace.prevName}` : ""}.`]);
+  else if (pace.diff != null) out.push([pace.diff > 0 ? I.up : I.down, `Så langt i ${pace.curName} har du brukt <b>${kr(pace.now)}</b>. Det er ${kr(Math.abs(pace.diff))} ${pace.diff > 0 ? "meir" : "mindre"} enn same tid i ${pace.prevName}.`]);
+  else out.push([I.cal, `Så langt i ${pace.curName} har du brukt <b>${kr(pace.now)}</b>. Med det som står att, endar ${perWord(1, true)} på om lag ${kr(pace.end)}.`]);
   const q = t.list.filter(o => o.e.quick);
   if (q.length) out.push([I.bolt, `<b>${q.length} småkjøp</b> på til saman ${kr(t.quick)}, i snitt ${kr(t.quick / q.length)} per kjøp.`]);
   if (rh.best) out.push([I.star, `Du brukar mest på <b>${rh.best}ar</b> når faste rekningar ikkje er med.`]);
@@ -1116,47 +1139,75 @@ function stInsights(t, pt, label, pace, rh) {
   if (big) out.push([icon(CAT_BY_ID[big.e.cat] || CAT_BY_ID.anna, "sm"), `Største enkeltkjøp (${label.replace(/^i /, "")}): <b>${esc(big.e.name)}</b> til ${kr(big.amt)} (${fmtDate(big.eff)}).`]);
   return `<div class="insights">${out.slice(0, 6).map(([i, t]) => `<div class="ins"><span class="ii">${i}</span><p>${t}</p></div>`).join("")}</div>`;
 }
-function viewStatistikk() {
-  const n = UI.stRange || 6;
-  const { months, prev } = stWindow(n);
-  if (UI.stMonth && !months.includes(UI.stMonth)) UI.stMonth = null;
-  const sel = UI.stMonth ? [UI.stMonth] : months;
-  const prevSel = UI.stMonth ? (ymAdd(UI.stMonth, -1) >= monthKey(S.since || TODAY) ? [ymAdd(UI.stMonth, -1)] : []) : prev;
-  const cur = stAgg(sel), pr = prevSel.length ? stAgg(prevSel).tot : null;
-  const flowMonths = [...months, ymAdd(monthKey(TODAY), 1), ymAdd(monthKey(TODAY), 2)];
-  const flow = stAgg(flowMonths).rows;
-  const label = UI.stMonth ? `i ${monthName(UI.stMonth)}` : sel.length === 1 ? `i ${monthName(sel[0])}` : `${monthName(sel[0], true)}–${monthName(sel[sel.length - 1], true)}`;
-  const t = cur.tot;
-  UI.stLast = { list: t.list, label: UI.stMonth ? monthName(UI.stMonth) : label.replace(/^i /, ""), planned: false };
-  const pace = stPace(), rh = stRhythm();
+function viewStatistikk() { return withStats(viewStatistikkInner); }
+function viewStatistikkInner() {
+  const n = UI.stRange || 1, cur = perKey(TODAY), first = perKey(S.since || TODAY);
+  let anchor = UI.stAnchor ? perKey(UI.stAnchor) : cur;
+  if (anchor < first) anchor = first;
+  const maxK = perAdd(cur, 12); if (anchor > maxK) anchor = maxK;
+  UI.stAnchor = anchor;
+  const { months, prev } = stWindow(n, anchor);
+  const sel = months, prevSel = prev;
+  const cur0 = stAgg(sel), pr = prevSel.length ? stAgg(prevSel).tot : null;
+  // Flytgrafen: nokre periodar før og to etter det valde, så du ser samanhengen
+  const flowKeys = []; for (let i = -Math.max(5, n - 1); i <= 2; i++) { const k = perAdd(anchor, i); if (k >= first && k <= maxK) flowKeys.push(k); }
+  const flow = stAgg(flowKeys).rows;
+  const single = sel.length === 1, fut = sel[0] > TODAY, isCur = single && sel[0] === cur;
+  const word = perWord(1, true);
+  const rel = single ? (sel[0] === cur ? `Denne ${word}` : sel[0] === perAdd(cur, -1) ? (isPay() ? "Førre periode" : "Førre månad") : sel[0] === perAdd(cur, 1) ? (isPay() ? "Neste periode" : "Neste månad") : "") : "";
+  const big = single ? (isPay() ? perName(sel[0]) : cap(monthName(monthKey(sel[0])) + (P(sel[0]).y === P(TODAY).y ? "" : ""))) : isPay() ? `${fmtDate(sel[0])} – ${fmtDate(periodFor(sel[sel.length - 1]).end)}` : `${cap(monthName(monthKey(sel[0])))} – ${monthName(monthKey(sel[sel.length - 1]))}`;
+  const yr = !isPay() && single && P(sel[0]).y === P(TODAY).y ? ` ${P(sel[0]).y}` : "";
+  const span = isPay() && single ? "" : `${fmtDate(sel[0])} – ${fmtDate(periodFor(sel[sel.length - 1]).end)}`;
+  const label = single ? (isPay() ? `perioden ${perName(sel[0])}` : `i ${monthName(monthKey(sel[0]))}`) : `${big}`;
+  const t = cur0.tot;
+  UI.stLast = { list: t.list, label: single ? (isPay() ? perName(sel[0]) : monthName(monthKey(sel[0]))) : big, planned: fut };
+  const pace = stPace(anchor), rh = stRhythm();
   const top = t.list.slice().sort((a, b) => b.amt - a.amt).slice(0, 5);
-  const cmp = prevSel.length ? (UI.stMonth ? `mot ${monthName(prevSel[0])}` : `mot dei ${prevSel.length} månadene før`) : "";
+  const cmp = prevSel.length ? (single ? (isPay() ? "førre periode" : monthName(monthKey(prevSel[0]))) : `dei ${prevSel.length} ${isPay() ? "periodane" : "månadene"} før`) : "";
+  const status = fut ? "Planlagt – har ikkje skjedd enno" : isCur ? "Faktiske tal så langt" : "Faktiske tal";
+  const lab = single ? cap(isPay() ? `periode ${perName(sel[0])}` : monthName(monthKey(sel[0]))) : big;
   return `<div class="stpage">
-    <section class="card st-head">
-      <div><h2>Statistikk</h2><div class="per-sub">${UI.stMonth ? `Viser berre ${monthName(UI.stMonth)}` : `Faktiske tal ${label}`}${cmp ? ` · samanlikna ${cmp}` : ""}</div></div>
-      <div class="seg st-seg" role="group" aria-label="Periode">${[[1, "Denne mnd"], [3, "3 mnd"], [6, "6 mnd"], [12, "12 mnd"]].map(([m, l]) => `<button data-a="st-range" data-v="${m}" aria-pressed="${n === m && !UI.stMonth}">${l}</button>`).join("")}</div>
-      ${UI.stMonth ? `<button class="btn sm" data-a="st-month" data-v="">✕ Vis heile perioden</button>` : ""}
+    <section class="card st-head2">
+      <div class="st-modes seg" role="group" aria-label="Periodetype">
+        <button data-a="st-mode" data-v="month" aria-pressed="${!isPay()}">Kalendermånad</button>
+        <button data-a="st-mode" data-v="pay" aria-pressed="${isPay()}">Lønningsperiode</button>
+      </div>
+      <div class="st-nav">
+        <button class="iconbtn" data-a="st-nav" data-v="-1" aria-label="Førre ${perWord(1)}" ${anchor <= first ? "disabled" : ""}>‹</button>
+        <div class="st-now">
+          ${rel ? `<span class="st-rel${isCur ? " cur" : ""}">${rel}</span>` : ""}
+          <h2>${esc(big)}${yr}</h2>
+          <span class="st-span">${span ? span + " · " : ""}${status}${cmp ? ` · samanlikna med ${cmp}` : ""}</span>
+        </div>
+        <button class="iconbtn" data-a="st-nav" data-v="1" aria-label="Neste ${perWord(1)}" ${anchor >= maxK ? "disabled" : ""}>›</button>
+      </div>
+      <div class="st-opts">
+        <div class="seg st-seg" role="group" aria-label="Kor mange">${[1, 3, 6, 12].map(m => `<button data-a="st-range" data-v="${m}" aria-pressed="${n === m}">${m === 1 ? `Éin ${perWord(1)}` : `${m} ${isPay() ? "per." : "mnd"}`}</button>`).join("")}</div>
+        ${anchor !== cur ? `<button class="btn sm" data-a="st-today">Til ${isPay() ? "denne perioden" : "denne månaden"}</button>` : ""}
+        ${isPay() ? `<button class="btn ghost sm" data-a="cycle">Lønnsdag: den ${cyc().day}. Endre</button>` : ""}
+      </div>
     </section>
-    ${stKpis(t, pr, cur.rows)}
+    ${stKpis(t, pr, cur0.rows)}
     <div class="stgrid">
       <section class="card full">
-        <div class="card-head"><h2>Pengeflyten månad for månad</h2><span class="sub">Trykk på ein månad</span></div>
+        <div class="card-head"><h2>Pengeflyten ${isPay() ? "periode for periode" : "månad for månad"}</h2><span class="sub">Trykk på ein ${perWord(1)} for å sjå han</span></div>
         <div class="flegend"><span><i class="sw in"></i>Inn</span><span><i class="sw out"></i>Ut</span><span><i class="sw net"></i>Til overs</span><span><i class="sw plan"></i>Planlagt</span></div>
-        ${stFlow(flow)}
+        ${stFlow(flow, new Set(sel))}
       </section>
       <section class="card">
-        <div class="card-head"><h2>Kvar pengane går</h2><span class="sub">${esc(cap(label))}</span></div>
+        <div class="card-head"><h2>Kvar pengane går</h2><span class="sub">${esc(lab)}</span></div>
+        ${fut ? `<p class="hint" style="margin:-6px 0 10px">Det som er planlagt for ${isPay() ? "perioden" : "månaden"}.</p>` : ""}
         ${stDonut(t.cats, t.ut, pr ? pr.cats : null)}
       </section>
       <section class="card">
-        <div class="card-head"><h2>Verdt å vite</h2></div>
-        ${stInsights(t, pr, label, pace, rh)}
+        <div class="card-head"><h2>Verdt å vite</h2><span class="sub">${esc(lab)}</span></div>
+        ${stInsights(t, pr, single ? label : big, pace, rh)}
       </section>
       <section class="card">
-        <div class="card-head"><h2>Forbruket gjennom ${MONTHS[P(TODAY).m - 1]}</h2></div>
-        <div class="pkpi"><b class="num">${kr(pace.now)}</b><span>brukt så langt${pace.hasPrev ? ` · ${pace.diff > 0 ? "▲" : "▼"} ${kr(Math.abs(pace.diff))} mot ${pace.prevName}` : ""}</span></div>
+        <div class="card-head"><h2>Forbruket gjennom ${isPay() ? "perioden" : MONTHS[P(anchor).m - 1]}</h2><span class="sub">${esc(isPay() ? perName(anchor) : "")}</span></div>
+        <div class="pkpi"><b class="num">${kr(pace.state === "future" ? pace.end : pace.now)}</b><span>${pace.state === "future" ? "planlagt" : pace.state === "past" ? "brukt totalt" : "brukt så langt"}${pace.diff != null ? ` · ${pace.diff > 0 ? "▲" : "▼"} ${kr(Math.abs(pace.diff))} mot ${pace.prevName}` : ""}</span></div>
         ${pace.svg}
-        <div class="flegend"><span><i class="ln now"></i>${cap(MONTHS[P(TODAY).m - 1])}</span><span><i class="ln proj"></i>Venta resten av månaden</span>${pace.hasPrev ? `<span><i class="ln prev"></i>${cap(pace.prevName)}</span>` : ""}</div>
+        <div class="flegend"><span><i class="ln now"></i>${cap(isPay() ? "denne perioden" : MONTHS[P(anchor).m - 1])}</span>${pace.state !== "past" ? `<span><i class="ln proj"></i>Venta resten av ${word}</span>` : ""}${pace.hasPrev ? `<span><i class="ln prev"></i>${cap(pace.prevName)}</span>` : ""}</div>
       </section>
       <section class="card">
         <div class="card-head"><h2>Forbruksrytme</h2><span class="sub">Siste 12 veker</span></div>
@@ -1164,12 +1215,12 @@ function viewStatistikk() {
         ${rh.html}
       </section>
       <section class="card">
-        <div class="card-head"><h2>Faste eller frie utgifter</h2><span class="sub">${esc(cap(label))}</span></div>
+        <div class="card-head"><h2>Faste eller frie utgifter</h2><span class="sub">${esc(lab)}</span></div>
         ${stSplit(t)}
       </section>
       <section class="card">
-        <div class="card-head"><h2>Største utgifter</h2><span class="sub">${esc(cap(label))}</span></div>
-        ${top.length ? `<div class="list">${top.map(o => occRow(o, { abs: true })).join("")}</div>` : `<div class="empty">Ingen utgifter enno.</div>`}
+        <div class="card-head"><h2>Største utgifter</h2><span class="sub">${esc(lab)}</span></div>
+        ${top.length ? `<div class="list">${top.map(o => occRow(o, { abs: true })).join("")}</div>` : `<div class="empty">Ingen utgifter ${fut ? "planlagt" : "enno"}.</div>`}
       </section>
     </div>
   </div>`;
@@ -1192,7 +1243,8 @@ function viewStatistikk() {
   addEventListener("scroll", hide, { passive: true });
 })();
 
-function openStatCat(id) {
+function openStatCat(id) { return withStats(() => openStatCatInner(id)); }
+function openStatCatInner(id) {
   const L = UI.stLast; if (!L) return;
   const ids = id === "_rest" ? UI.stRest || [] : [id];
   const c = id === "_rest" ? null : CAT_BY_ID[id] || CAT_BY_ID.anna;
@@ -1201,13 +1253,13 @@ function openStatCat(id) {
   const name = c ? c.name : "Andre kategoriar";
   // Gruppert per månad, nyaste først
   const groups = [];
-  for (const o of list) { const k = monthKey(o.eff); let g = groups[groups.length - 1]; if (!g || g.k !== k) groups.push(g = { k, list: [], sum: 0 }); g.list.push(o); g.sum += o.amt; }
+  for (const o of list) { const k = perKey(o.eff); let g = groups[groups.length - 1]; if (!g || g.k !== k) groups.push(g = { k, list: [], sum: 0 }); g.list.push(o); g.sum += o.amt; }
   openSheet(`${head(esc(name))}
   <div class="sheet-body">
     <div class="occ-hero live">${c ? icon(c, "lg") : ""}<div><div class="t num">${kr(total)}</div>
       <div class="s">${esc(L.label[0].toUpperCase() + L.label.slice(1))} · ${list.length} ${list.length === 1 ? "trekk" : "trekk"}${L.planned ? " · planlagt" : ""}</div>
       ${list.length > 1 ? `<div class="s">Snitt ${kr(total / list.length)} per trekk</div>` : ""}</div></div>
-    ${groups.map(g => `<div class="field"><span class="lab st-gh"><span>${monthName(g.k)[0].toUpperCase() + monthName(g.k).slice(1)}</span><b class="num">${kr(g.sum)}</b></span>
+    ${groups.map(g => `<div class="field"><span class="lab st-gh"><span>${cap(perName(g.k))}</span><b class="num">${kr(g.sum)}</b></span>
       <div class="list">${g.list.map(o => occRow(o, { abs: true })).join("")}</div></div>`).join("") || `<div class="empty">Ingen trekk i denne kategorien i perioden.</div>`}
   </div>
   <div class="sheet-foot"><span class="grow"></span><button class="btn primary" data-a="close">Lukk</button></div>`, "catdetail");
@@ -1958,7 +2010,10 @@ document.addEventListener("click", ev => {
   // Klikk utanfor vindauget lukkar det ikkje: brukaren må velje Lagre eller Avbryt. Vindauget ristar litt som teikn.
   if (a === "overlay") { if (ev.target === t) { const sh = t.querySelector(".sheet"); if (sh) { sh.classList.remove("nudge"); void sh.offsetWidth; sh.classList.add("nudge"); } } return; }
   switch (a) {
-    case "st-range": UI.stRange = Number(v); UI.stMonth = null; render(); break;
+    case "st-range": UI.stRange = Number(v); render(); break;
+    case "st-nav": UI.stAnchor = withStats(() => perAdd(perKey(UI.stAnchor || TODAY), Number(v))); render(); break;
+    case "st-today": UI.stAnchor = null; render(); break;
+    case "st-mode": UI.stMode = v; UI.stAnchor = null; render(); break;
     case "notes": if (UI.view !== "notat") UI.prevView = UI.view; UI.view = "notat"; UI.calDay = null; closeSheet(); render(); scrollTo({ top: 0 }); break;
     case "note-new": openNote(null); break;
     case "nf-new": openFolder(null); break;
@@ -1974,7 +2029,7 @@ document.addEventListener("click", ev => {
     case "note-del": noteDel(); break;
     case "sum-open": openSumDetail(v, t.dataset.s, t.dataset.e, t.dataset.t); break;
     case "st-cat": openStatCat(v); break;
-    case "st-month": UI.stMonth = v && UI.stMonth !== v ? v : null; render(); break;
+    case "st-month": if (v) { UI.stAnchor = v; UI.stRange = 1; } render(); break;
     case "tab": UI.view = v; UI.calDay = null; closeSheet(); render(); scrollTo({ top: 0 }); break;
     case "close": if (sheetKind === "cat" && cBack()) break; closeSheet(); break;
     case "range": UI.months = +v; render(); break;
@@ -2027,7 +2082,7 @@ document.addEventListener("click", ev => {
     case "cy-guess": $("#cy-day").value = v; cyPrev(); break;
     case "cy-save": {
       if (CY.type === "pay" && !cyRead()) { $("#cy-err").textContent = "Skriv ein lønnsdag mellom 1 og 31."; break; }
-      S.cycle = CY.type === "pay" ? { type: "pay", day: CY.day, weekend: CY.weekend } : { type: "month" };
+      S.cycle = CY.type === "pay" ? { type: "pay", day: CY.day, weekend: CY.weekend } : { type: "month", ...(CY.day >= 1 && CY.day <= 31 ? { day: CY.day, weekend: CY.weekend } : {}) };
       closeSheet(); commit(); toast(S.cycle.type === "pay" ? `Oversikta følgjer no lønna di (den ${S.cycle.day}.)` : "Oversikta følgjer no kalendermånaden"); break;
     }
     case "theme-set": S.design = v; S.theme = "off"; applySeason(); document.querySelectorAll(".theme-opt").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === v)); FX.season = null; commit(); break;
