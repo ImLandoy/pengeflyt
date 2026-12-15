@@ -1679,7 +1679,7 @@ function openOcc(k, opt = {}) {
     <div class="field"><label for="o-amt">${future ? `Sum for ${inn ? "denne innbetalinga" : "dette trekket"} (${fmtDate(o.date)})` : canPay || o.status === "paid" ? (inn ? "Kor mykje kom inn?" : e.kind === "move" ? "Kor mykje vart overført?" : "Kor mykje betalte du?") : "Beløp denne gongen"}</label>
       <div class="amount-in"><input id="o-amt" inputmode="decimal" autocomplete="off" value="${o.amt}" ${opt.focusAmt ? "autofocus" : ""}><span>kr</span></div>
       <div class="diff" id="o-diff" aria-live="polite"></div>
-      <div class="hint">${future ? `Veit du alt summen? Skriv han inn her. Berre trekket ${fmtDate(o.date)} blir endra – dei neste står framleis på ${kr(e.amount)}.` : inn ? "Fekk du overtid, bonus eller trekk? Skriv inn summen som faktisk kom inn." : e.kind === "move" ? "Overførte du meir eller mindre enn planlagt? Skriv inn det faktiske beløpet." : "Var rekninga høgare eller lågare enn vanleg? Skriv inn det du faktisk betalte."}${future ? "" : " Det endrar berre denne gongen."}</div></div>
+      <div class="hint">${future ? `Veit du alt summen? Skriv han inn her. Berre trekket ${fmtDate(o.date)} blir endra – dei neste står framleis på ${kr(e.amount)}.` : inn ? "Fekk du overtid, bonus eller trekk? Skriv inn summen som faktisk kom inn." : e.kind === "move" ? "Overførte du meir eller mindre enn planlagt? Skriv inn det faktiske beløpet." : "Var rekninga høgare eller lågare enn vanleg? Skriv inn det du faktisk betalte."}${future ? "" : " Det endrar berre denne gongen."}${o.status === "pending" ? ` Trykk «Lagre sum» for å endre summen utan å merke han som betalt enno. Dei neste står framleis på ${kr(e.amount)}.` : ""}</div></div>
     <div class="two"><div class="field"><label for="o-date">${o.status === "paid" || canPay ? "Faktisk dato" : "Dato"}</label><input type="date" class="input" id="o-date" value="${o.status === "paid" ? o.eff : o.date > TODAY && canPay ? TODAY : o.date}" ${o.status === "paid" || canPay ? "" : "disabled"}></div>
     ${accField}</div>
     <div class="err" id="o-err" role="alert"></div>
@@ -1689,6 +1689,7 @@ function openOcc(k, opt = {}) {
     ${o.c ? `<button class="btn ghost grow" data-a="o-reset">Angre</button>` : `<span class="grow"></span>`}
     ${o.status !== "skipped" && !o.done ? `<button class="btn" data-a="o-skip">Hopp over</button>` : ""}
     ${future ? `${canPay ? `<button class="btn" data-a="o-pay">${verb}</button>` : ""}<button class="btn primary" data-a="o-save">Lagre sum</button>`
+      : o.status === "pending" ? `<button class="btn" data-a="o-save">Lagre sum</button><button class="btn good" data-a="o-pay">${verb}</button>`
       : canPay ? `<button class="btn good" data-a="o-pay">${verb}</button>` : `<button class="btn primary" data-a="o-save">Lagre</button>`}
   </div>`, "occ");
   oDiff();
@@ -1705,8 +1706,9 @@ function oDiff() {
   el.textContent = `${d > 0 ? "+" : "−"}${kr(Math.abs(d))} ${d > 0 ? "meir" : "mindre"} enn planlagt (${kr(base)})`;
 }
 function oRead() {
-  const a = parseAmt($("#o-amt").value);
-  if (!(a > 0)) { $("#o-err").textContent = "Skriv inn eit beløp større enn 0."; return null; }
+  const raw = $("#o-amt").value.trim(), a = parseAmt(raw);
+  // 0 er lov, til dømes når ei rekning er betalt ned med kreditt frå førre månad
+  if (raw === "" || !(a >= 0)) { $("#o-err").textContent = "Skriv inn eit beløp. 0 kr går fint om det ikkje skal trekkjast noko denne gongen."; return null; }
   const c = { a: a === O.e.amount ? undefined : a };
   const acc = $("#o-acc")?.value; if (acc && acc !== O.e.acc) c.acc = acc;
   return c;
